@@ -101,6 +101,7 @@ namespace AIUnityMCPServer
     internal sealed partial class ManagedSessionManager
     {
         internal const int MaximumActiveSessions = 2;
+        internal const string StorageBaseEnvironmentVariable = "AI_UNITY_MCP_MANAGED_STORAGE_BASE";
         readonly string mainProject, editorExecutable, unityVersion, root, registryRoot, statePath;
         readonly ManagedSessionState state;
         readonly Dictionary<string, Task<ManagedSnapshotResult>> copies = new Dictionary<string, Task<ManagedSnapshotResult>>();
@@ -121,8 +122,10 @@ namespace AIUnityMCPServer
             this.editorExecutable = editorExecutable;
             this.unityVersion = unityVersion;
             registryRoot = storageRoot ?? Path.Combine(mainProject, "Library", "AIUnityMCPServer", "managed-sessions");
-            root = storageRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AIUnityMCPServer", "s", ManagedSessionFiles.HashText(this.mainProject.ToLowerInvariant()).Substring(0, 12));
+            string configuredBase = storageRoot == null ? Environment.GetEnvironmentVariable(StorageBaseEnvironmentVariable) : null;
+            root = storageRoot ?? ResolveStorageRoot(this.mainProject, configuredBase);
             Directory.CreateDirectory(root);
+            if (!string.IsNullOrEmpty(configuredBase)) ValidateStorageAncestors(root);
             Directory.CreateDirectory(registryRoot);
             ManagedSessionFiles.RejectLink(root);
             ManagedSessionFiles.RejectLink(registryRoot);
@@ -139,6 +142,47 @@ namespace AIUnityMCPServer
             RecoverMainOperations();
             Save();
         }
+
+        internal static string ResolveStorageRoot(string mainProject, string configuredBase)
+        {
+            mainProject = Path.GetFullPath(mainProject);
+            string projectHash = ManagedSessionFiles.HashText(mainProject.ToLowerInvariant()).Substring(0, 12);
+            if (string.IsNullOrEmpty(configuredBase))
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AIUnityMCPServer", "s", projectHash);
+
+            if (configuredBase.Length < 3 || configuredBase[1] != ':' ||
+                (configuredBase[2] != '\\' && configuredBase[2] != '/') || configuredBase.IndexOf(':', 2) >= 0)
+                throw new InvalidDataException(StorageBaseEnvironmentVariable + " must be an absolute Windows drive path, such as D:\\Temp.");
+
+            string storageBase = Path.GetFullPath(configuredBase);
+            if (new DriveInfo(Path.GetPathRoot(storageBase)).DriveType != DriveType.Fixed || !Directory.Exists(storageBase))
+                throw new InvalidDataException(StorageBaseEnvironmentVariable + " must point to an existing directory on a fixed local drive.");
+
+            string storageScope = Path.Combine(storageBase, "AIUnityMCPServer", "s");
+            if (IsWithinDirectory(storageScope, mainProject) || IsWithinDirectory(mainProject, storageScope))
+                throw new InvalidDataException(StorageBaseEnvironmentVariable + " would overlap the Main Unity project.");
+
+            string storageRoot = Path.Combine(storageScope, projectHash);
+            ValidateStorageAncestors(storageRoot);
+            return storageRoot;
+        }
+
+        static void ValidateStorageAncestors(string path)
+        {
+            for (var directory = new DirectoryInfo(path); directory != null; directory = directory.Parent)
+                if (directory.Exists) ManagedSessionFiles.RejectLink(directory.FullName);
+        }
+
+        static bool IsWithinDirectory(string path, string directory)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            string full = WithTrailingSeparator(path);
+            string parent = WithTrailingSeparator(directory);
+            return full.StartsWith(parent, StringComparison.OrdinalIgnoreCase);
+        }
+
+        static string WithTrailingSeparator(string path) => Path.GetFullPath(path)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
 
         internal JObject Execute(string group, JObject request)
         {
@@ -302,8 +346,10 @@ namespace AIUnityMCPServer
                 CheckDiskBudget();
                 string id = "build-" + Guid.NewGuid().ToString("N");
                 string directory = Path.Combine(root, "b-" + id.Substring(6, 16));
+                long created = Now;
                 var build = new ManagedBuildRecord { id = id, sessionId = session.id, requestId = request.Value<string>("requestId"), state = "snapshot_queued",
-                    project = Path.Combine(directory, "project"), output = Path.Combine(directory, "artifact", "Game.exe"), created = Now, deadline = Now + 1200000, workOrder = state.nextWorkOrder++ };
+                    project = Path.Combine(directory, "project"), output = Path.Combine(directory, "artifact", "Game.exe"), created = created,
+                    deadline = ManagedBuildTimeout.DeadlineForProject(mainProject, created), workOrder = state.nextWorkOrder++ };
                 state.builds.Add(build);
                 StartOrderedCopies();
                 AddEvent(session, "build_queued", "snapshotting", jobId: id);
@@ -646,6 +692,7 @@ namespace AIUnityMCPServer
             return view;
         }
         static JObject BuildView(ManagedBuildRecord build) => new JObject { ["jobId"] = build.id, ["state"] = build.state, ["sourceRevision"] = build.revision,
+            ["createdUnixMs"] = build.created, ["deadlineUnixMs"] = build.deadline,
             ["artifactPath"] = build.state == "succeeded" ? build.output : null, ["failureDetail"] = build.error, ["workerPid"] = build.pid, ["logPath"] = Path.Combine(Path.GetDirectoryName(build.project), "worker.log") };
         JObject RunView(ManagedRunRecord run)
         {

@@ -21,7 +21,13 @@ namespace AIUnityMCPServer
 
         // These locations are derived by the host, never accepted from a tool request.
         // Versioned baseline documents remain immutable when a later increment advances a pointer.
-        internal string IntegrationDirectory(ManagedSessionRecord session) => Path.Combine(root, "i-" + session.id.Substring(8, 16));
+        internal string IntegrationDirectory(ManagedSessionRecord session)
+        {
+            // Workspace refresh can cross drives; keep the baseline beside the session's first workspace.
+            string originalWorkspace = session.retainedWorkspaces?.FirstOrDefault() ?? session.workspace;
+            string sidecarRoot = root == registryRoot ? root : Path.GetDirectoryName(originalWorkspace);
+            return Path.Combine(sidecarRoot, "i-" + session.id.Substring(8, 16));
+        }
         string IntegrationPlanDirectory(ManagedSessionRecord session, ManagedIntegrationRecord plan) => Path.Combine(IntegrationDirectory(session), "p-" + plan.id.Substring(5, 16));
 
         static void RequirePreviewAuthority(ManagedSessionRecord session)
