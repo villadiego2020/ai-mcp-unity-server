@@ -3,6 +3,23 @@
 Notable changes are documented here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/).
 
+## [2.2.3] - 2026-11-03
+
+### Changed
+
+- Reclaim disposable managed build snapshots after workers stop and prune unpinned obsolete Player artifacts while preserving private editable workspaces.
+- Guard new storage allocations with shared storage accounting and disk headroom; monitor active builds and retry transient cleanup failures with bounded backoff.
+- Report reclaimed artifacts explicitly instead of starting a Player from a deleted build.
+- Exclude accidental Unity project settings from vendored package roots while preserving real project settings and nested package content.
+
+## [2.2.2] - 2026-11-02
+
+### Changed
+
+- Reclaim reproducible Unity import caches in the background after new managed builds finish, preserving private source and Player artifacts.
+- Keep pre-existing build caches unchanged; refuse cleanup for locked projects or paths outside the private build layout.
+- Serialize cache cleanup with retained-storage scans and retain bounded cleanup failure reporting.
+
 ## [2.2.1] - 2026-10-28
 
 ### Changed
@@ -80,6 +97,8 @@ and [Semantic Versioning](https://semver.org/).
 - Initial Unity 6 Editor package with an in-Editor chat, Node MCP transport, scene and asset tools, runtime diagnostics, performance inspection, and opt-in write commands.
 - The original package identity was `com.mcpbridge`; it is retained here only as release history for 2.0 migration.
 
+[2.2.3]: https://github.com/villadiego2020/ai-mcp-unity-server/compare/v2.2.2...v2.2.3
+[2.2.2]: https://github.com/villadiego2020/ai-mcp-unity-server/compare/v2.2.1...v2.2.2
 [2.2.1]: https://github.com/villadiego2020/ai-mcp-unity-server/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/villadiego2020/ai-mcp-unity-server/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/villadiego2020/ai-mcp-unity-server/compare/v2.0.2...v2.1.0

@@ -184,20 +184,18 @@ namespace AIUnityMCPServer
                     if (operation.kind == "apply")
                     {
                         var plan = state.integrations.First(item => item.id == operation.planId);
-                        applyPreparations.Add(operation.id, Task.Run(() =>
+                        applyPreparations.Add(operation.id, Task.Run(() => WithStorageAdmission(source.Token, () =>
                         {
-                            CheckRetainedStorage(source.Token);
                             return ManagedSessionIntegration.PrepareApply(mainProject, session.workspace, IntegrationDirectory(session), operation.baselineBefore,
                                 IntegrationPlanDirectory(session, plan), operation.planHash, MainOperationDirectory(operation), source.Token);
-                        }, source.Token));
+                        }), source.Token));
                     }
-                    else refreshPreparations.Add(operation.id, Task.Run(() =>
+                    else refreshPreparations.Add(operation.id, Task.Run(() => WithStorageAdmission(source.Token, () =>
                     {
-                        CheckRetainedStorage(source.Token);
                         if (!ManagedSessionIntegration.IsPristine(session.workspace, IntegrationDirectory(session), operation.baselineBefore, source.Token))
                             throw new ManagedIntegrationException("PRIVATE_CHANGES", "Refresh requires pristine private source. Preserve edits or create a new session; no source was discarded.");
                         return ManagedSessionIntegration.Snapshot(mainProject, operation.newWorkspace, IntegrationDirectory(session), source.Token);
-                    }, source.Token));
+                    }), source.Token));
                     return;
                 }
                 if (operation.state == "preparing")

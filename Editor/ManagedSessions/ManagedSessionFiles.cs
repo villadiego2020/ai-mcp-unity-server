@@ -196,14 +196,22 @@ namespace AIUnityMCPServer
             return HashText(string.Join("\n", records));
         }
 
-        static void Collect(string directory, string relative, List<string> records, ref long total, CancellationToken cancellation)
+        static bool IsPackageRootResidue(string name)
+        {
+            if (name.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - 5);
+            return string.Equals(name, "ProjectSettings", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "UserSettings", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "UnityProjectResidue~", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static void Collect(string directory, string relative, List<string> records, ref long total, CancellationToken cancellation, bool packageRoot = false)
         {
             RejectLink(directory);
             foreach (string entry in Directory.EnumerateFileSystemEntries(directory).OrderBy(item => item, StringComparer.Ordinal))
             {
                 cancellation.ThrowIfCancellationRequested();
                 string name = Path.GetFileName(entry);
-                if (IsExcluded(name)) continue;
+                if (IsExcluded(name) || (packageRoot && IsPackageRootResidue(name))) continue;
                 RejectLink(entry);
                 string key = relative + "/" + name;
                 if (Directory.Exists(entry)) Collect(entry, key, records, ref total, cancellation);
@@ -223,13 +231,14 @@ namespace AIUnityMCPServer
             if (Directory.Exists(destination)) throw new InvalidDataException("SNAPSHOT_EXISTS: destination must be new.");
             string before = ProjectFingerprint(source, cancellation);
             Directory.CreateDirectory(destination);
+            var budget = new SnapshotCopyBudget();
             foreach (string name in new[] { "Assets", "Packages", "ProjectSettings", "ManagedVendor" })
             {
                 string origin = Path.Combine(source, name);
-                if (Directory.Exists(origin)) CopyTree(origin, Path.Combine(destination, name), cancellation);
+                if (Directory.Exists(origin)) CopyTree(origin, Path.Combine(destination, name), cancellation, budget);
             }
             if (before != ProjectFingerprint(source, cancellation)) throw new InvalidDataException("SOURCE_CHANGED: source changed during the snapshot; retry when edits finish.");
-            if (vendorLocalPackages) VendorDependencies(source, destination, cancellation);
+            if (vendorLocalPackages) VendorDependencies(source, destination, cancellation, budget);
             WriteAtomic(Path.Combine(destination, "managed-snapshot-report.json"), new JObject
             {
                 ["scope"] = "Saved files in Assets, Packages, ProjectSettings and private ManagedVendor only; unsaved Editor state is not captured.",
@@ -261,22 +270,42 @@ namespace AIUnityMCPServer
             return result;
         }
 
-        static void CopyTree(string source, string destination, CancellationToken cancellation)
+        sealed class SnapshotCopyBudget { internal long bytes; internal int files; }
+
+        static void CopyTree(string source, string destination, CancellationToken cancellation, SnapshotCopyBudget budget, bool packageRoot = false)
         {
             RejectLink(source);
             Directory.CreateDirectory(destination);
             foreach (string entry in Directory.EnumerateFileSystemEntries(source))
             {
                 cancellation.ThrowIfCancellationRequested();
-                if (IsExcluded(Path.GetFileName(entry))) continue;
+                if (IsExcluded(Path.GetFileName(entry)) || (packageRoot && IsPackageRootResidue(Path.GetFileName(entry)))) continue;
                 RejectLink(entry);
                 string target = Path.Combine(destination, Path.GetFileName(entry));
-                if (Directory.Exists(entry)) CopyTree(entry, target, cancellation);
-                else { CheckPathLength(target); File.Copy(entry, target, false); }
+                if (Directory.Exists(entry)) CopyTree(entry, target, cancellation, budget);
+                else
+                {
+                    CheckPathLength(target);
+                    if (++budget.files > MaximumFiles) throw new InvalidDataException("SNAPSHOT_LIMIT: file count exceeded during copy.");
+                    using (var input = new FileStream(entry, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    using (var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        long fileBytes = 0;
+                        var buffer = new byte[65536];
+                        int count;
+                        while ((count = input.Read(buffer, 0, buffer.Length)) != 0)
+                        {
+                            cancellation.ThrowIfCancellationRequested();
+                            fileBytes += count; budget.bytes += count;
+                            ValidateSnapshotMetrics(budget.bytes, fileBytes, budget.files);
+                            output.Write(buffer, 0, count);
+                        }
+                    }
+                }
             }
         }
 
-        static void VendorDependencies(string source, string destination, CancellationToken cancellation)
+        static void VendorDependencies(string source, string destination, CancellationToken cancellation, SnapshotCopyBudget budget)
         {
             string manifestPath = Path.Combine(destination, "Packages", "manifest.json");
             if (!File.Exists(manifestPath)) throw new InvalidDataException("INVALID_PROJECT: Packages/manifest.json is missing.");
@@ -296,11 +325,11 @@ namespace AIUnityMCPServer
                 if (dependency.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || dependency.Name.Contains("..")) throw new InvalidDataException("INVALID_PACKAGE_NAME");
                 string target = Path.Combine(destination, "ManagedVendor", dependency.Name);
                 var packageRecords = new List<string>(); long packageBytes = 0;
-                Collect(origin, dependency.Name, packageRecords, ref packageBytes, cancellation);
+                Collect(origin, dependency.Name, packageRecords, ref packageBytes, cancellation, true);
                 string before = HashText(string.Join("\n", packageRecords.OrderBy(item => item, StringComparer.Ordinal)));
-                CopyTree(origin, target, cancellation);
+                CopyTree(origin, target, cancellation, budget, true);
                 var afterRecords = new List<string>(); long afterBytes = 0;
-                Collect(origin, dependency.Name, afterRecords, ref afterBytes, cancellation);
+                Collect(origin, dependency.Name, afterRecords, ref afterBytes, cancellation, true);
                 if (before != HashText(string.Join("\n", afterRecords.OrderBy(item => item, StringComparer.Ordinal))))
                     throw new InvalidDataException("SOURCE_CHANGED: local package changed while being privately vendored; retry after edits finish.");
                 dependency.Value = "file:../ManagedVendor/" + dependency.Name;

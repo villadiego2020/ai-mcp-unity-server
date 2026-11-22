@@ -423,7 +423,7 @@ namespace AIUnityMCPServer
         }
 
         // ── Ping ────────────────────────────────────────────────────────────
-        static string Ping() => "{\"status\":\"ok\",\"version\":\"2.2.1\"}";
+        static string Ping() => "{\"status\":\"ok\",\"version\":\"2.2.3\"}";
 
         static bool UIToolkitRequestRequiresWrite(string path, string body)
         {

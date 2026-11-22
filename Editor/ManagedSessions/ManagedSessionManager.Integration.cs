@@ -71,12 +71,11 @@ namespace AIUnityMCPServer
                 var source = new CancellationTokenSource();
                 source.CancelAfter(trustedLocal ? 1200000 : (int)Math.Min(int.MaxValue, Math.Max(1, session.leaseUntil - Now)));
                 cancellation.Add(record.id, source);
-                integrationTasks.Add(record.id, Task.Run(() =>
+                integrationTasks.Add(record.id, Task.Run(() => WithStorageAdmission(source.Token, () =>
                 {
-                    CheckRetainedStorage(source.Token);
                     return ManagedSessionIntegration.CreatePlan(mainProject, session.workspace, IntegrationDirectory(session), record.baselineHash,
                         IntegrationPlanDirectory(session, record), record.id, session.id, source.Token);
-                }, source.Token));
+                }), source.Token));
                 return IntegrationView(session, record, 0, 100);
             });
         }

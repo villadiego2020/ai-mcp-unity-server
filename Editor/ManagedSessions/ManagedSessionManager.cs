@@ -47,6 +47,8 @@ namespace AIUnityMCPServer
     }
     [Serializable] internal sealed class ManagedBuildRecord
     {
+        public bool reclaimImportCache;
+        public bool snapshotReclaimed, artifactReclaimed, artifactReclaimPending;
         public string id, sessionId, requestId, state, project, output, revision, error;
         public int pid;
         public long processStart, created, deadline, workOrder;
@@ -119,6 +121,7 @@ namespace AIUnityMCPServer
         {
             this.admissionMarkerWriter = admissionMarkerWriter ?? new Action<string, string>(WriteAdmissionMarker);
             this.mainProject = Path.GetFullPath(mainProject);
+            maximumRetainedStorageBytes = ManagedStorageBudget.BytesForProject(this.mainProject);
             this.editorExecutable = editorExecutable;
             this.unityVersion = unityVersion;
             registryRoot = storageRoot ?? Path.Combine(mainProject, "Library", "AIUnityMCPServer", "managed-sessions");
@@ -348,6 +351,7 @@ namespace AIUnityMCPServer
                 string directory = Path.Combine(root, "b-" + id.Substring(6, 16));
                 long created = Now;
                 var build = new ManagedBuildRecord { id = id, sessionId = session.id, requestId = request.Value<string>("requestId"), state = "snapshot_queued",
+                    reclaimImportCache = true,
                     project = Path.Combine(directory, "project"), output = Path.Combine(directory, "artifact", "Game.exe"), created = created,
                     deadline = ManagedBuildTimeout.DeadlineForProject(mainProject, created), workOrder = state.nextWorkOrder++ };
                 state.builds.Add(build);
@@ -405,6 +409,7 @@ namespace AIUnityMCPServer
 
         JObject Launch(ManagedSessionRecord session, ManagedBuildRecord build, JObject request)
         {
+            if (build.artifactReclaimed || build.artifactReclaimPending) return Error("ARTIFACT_RECLAIMED", "This obsolete build is scheduled for reclamation or has been reclaimed. Start a new build from the retained private workspace.");
             if (build.state != "succeeded" || !File.Exists(build.output)) return Error("BUILD_NOT_READY", "A successful immutable Windows build is required.");
             if (state.runs.Any(item => item.sessionId == session.id && Active(item))) return Error("PLAYER_LIMIT", "Close this session's current Player first.");
             if (state.runs.Count(item => item.sessionId == session.id) >= 8) return Error("RUN_LIMIT", "Eight run records are retained per session.");
@@ -445,6 +450,7 @@ namespace AIUnityMCPServer
                 }
                 TickMainOperations();
                 foreach (var run in state.runs.Where(Active).ToArray()) PollRun(run);
+                TickBuildCaches();
                 if (persistencePending || before != JsonConvert.SerializeObject(state)) Save();
             }
             catch (Exception exception)
@@ -461,7 +467,7 @@ namespace AIUnityMCPServer
         {
             var source = new CancellationTokenSource();
             cancellation[id] = source;
-            copies[id] = Task.Run(() => { CheckRetainedStorage(source.Token); return copy(source.Token); }, source.Token);
+            copies[id] = Task.Run(() => WithStorageAdmission(source.Token, () => copy(source.Token)), source.Token);
         }
 
         void CompleteCopies()
@@ -637,23 +643,6 @@ namespace AIUnityMCPServer
             if (new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace < 1024L * 1024 * 1024)
                 throw new InvalidOperationException("DISK_LIMIT: less than 1 GiB free. Export source and explicitly clean inactive storage.");
         }
-        void CheckRetainedStorage(CancellationToken token)
-        {
-            long size = 0;
-            var directories = new Stack<string>(); directories.Push(root);
-            if (root != registryRoot) directories.Push(registryRoot);
-            while (directories.Count > 0)
-            {
-                string directory = directories.Pop(); ManagedSessionFiles.RejectLink(directory);
-                foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
-                {
-                    token.ThrowIfCancellationRequested(); ManagedSessionFiles.RejectLink(entry);
-                    if (Directory.Exists(entry)) directories.Push(entry);
-                    else size += new FileInfo(entry).Length;
-                    if (size > ManagedSessionFiles.MaximumRetainedBytes) throw new InvalidOperationException("DISK_LIMIT: retained storage exceeds 64 GiB. Private source is preserved; explicitly export and clean inactive storage.");
-                }
-            }
-        }
         static JObject ReadBoundedJson(string path)
         {
             if (!ManagedSessionFiles.TryReadMailboxText(path, 1048576, out string text, out string detail))
@@ -692,8 +681,10 @@ namespace AIUnityMCPServer
             return view;
         }
         static JObject BuildView(ManagedBuildRecord build) => new JObject { ["jobId"] = build.id, ["state"] = build.state, ["sourceRevision"] = build.revision,
+            ["snapshotReclaimed"] = build.snapshotReclaimed, ["artifactReclaimed"] = build.artifactReclaimed,
+            ["artifactReclaimPending"] = build.artifactReclaimPending,
             ["createdUnixMs"] = build.created, ["deadlineUnixMs"] = build.deadline,
-            ["artifactPath"] = build.state == "succeeded" ? build.output : null, ["failureDetail"] = build.error, ["workerPid"] = build.pid, ["logPath"] = Path.Combine(Path.GetDirectoryName(build.project), "worker.log") };
+            ["artifactPath"] = build.state == "succeeded" && !build.artifactReclaimed && !build.artifactReclaimPending ? build.output : null, ["failureDetail"] = build.error, ["workerPid"] = build.pid, ["logPath"] = Path.Combine(Path.GetDirectoryName(build.project), "worker.log") };
         JObject RunView(ManagedRunRecord run)
         {
             var result = new JObject { ["runId"] = run.id, ["sessionId"] = run.sessionId, ["jobId"] = run.jobId, ["state"] = run.state, ["pid"] = run.pid,

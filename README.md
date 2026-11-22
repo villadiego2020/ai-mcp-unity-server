@@ -1,7 +1,7 @@
 # AI Unity MCP Server
 
 ![Unity 6000.0+](https://img.shields.io/badge/Unity-6000.0%2B-222222)
-![Version 2.2.1](https://img.shields.io/badge/version-2.2.1-2d6cdf)
+![Version 2.2.3](https://img.shields.io/badge/version-2.2.3-2d6cdf)
 ![77 Editor tools](https://img.shields.io/badge/tools-77-2d6cdf)
 ![MIT](https://img.shields.io/badge/license-MIT-green)
 
@@ -19,7 +19,7 @@ explicit write gate; the package is Editor-only and is not included in player bu
 
 Photon Fusion tools activate when Fusion is installed and otherwise return an availability message.
 
-## Install version 2.2.1
+## Install version 2.2.3
 
 Open `Packages/manifest.json`, add the OpenUPM registry, and pin the package version:
 
@@ -33,16 +33,16 @@ Open `Packages/manifest.json`, add the OpenUPM registry, and pin the package ver
     }
   ],
   "dependencies": {
-    "com.villadiego.ai-mcp-unity-server": "2.2.1"
+    "com.villadiego.ai-mcp-unity-server": "2.2.3"
   }
 }
 ```
 
-OpenUPM installation becomes available after the package metadata is accepted and a `v2.2.1` tag is
+OpenUPM installation becomes available after the package metadata is accepted and a `v2.2.3` tag is
 published. The same published version can be pinned directly to its immutable Git tag:
 
 ```json
-"com.villadiego.ai-mcp-unity-server": "https://github.com/villadiego2020/ai-mcp-unity-server.git#v2.2.1"
+"com.villadiego.ai-mcp-unity-server": "https://github.com/villadiego2020/ai-mcp-unity-server.git#v2.2.3"
 ```
 
 For local package development, use Unity Package Manager's **Add package from disk** and select this
@@ -80,6 +80,8 @@ The command manifest currently exposes exactly 77 MCP tools. Four grouped tools 
 Each managed session edits a private saved-source project and runs its own built Player. One build worker processes the queue; applying code changes requires an explicit rebuild and Player restart. Source never merges into main automatically. Semantic input requires a game adapter; isolated saves require opt-in use of the per-run save directory. Separate Players do not automatically isolate shared accounts or external services.
 
 Gameplay/testing requests, including a plain "run Unity", default to the caller's managed private Player flow. Shared Main Editor `play_control` is reserved for an explicit request to use Main Editor Play Mode. If managed execution or an adapter is unavailable, report that limitation without silently switching to shared Main. Connecting, discovery and health/PING checks alone do not register a session, build or launch a Player. This is AI routing guidance supplied by this connector, not a natural-language parser or interception of commands sent directly to another MCP server.
+
+Managed builds reclaim their immutable build-project copies after the worker exits. The latest successful artifact stays available for an active session; older artifacts and closed-session artifacts are reclaimed once no Player uses them. Editable private workspaces are preserved. New snapshots require headroom within the shared 64 GiB storage budget; an asynchronous monitor cancels builds that exceed it. This is an admission and recovery policy, not an OS disk quota, and Unity can temporarily exceed the budget between measurements. Export wanted private changes before explicitly discarding old workspaces.
 
 New sessions also support asynchronous `unity_workspace action=integration_plan` and paginated `integration_status`: an immutable baseline produces exact Assets deltas, conflicts and unsupported changes outside Assets. Preview never writes Main. Explicit `integration_apply` requires the reviewed plan hash, owner authority and Write Commands ON; its durable job reports source application and import/compile outcomes. `refresh_from_main` forks pristine private source while retaining its old generation and running Players. Neither action happens automatically on close; older sessions without a captured baseline return `BASELINE_UNAVAILABLE`.
 
