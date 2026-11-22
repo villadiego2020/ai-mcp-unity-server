@@ -1,5 +1,7 @@
 # BUGS
 
+- [CMM-013 Bound managed session storage growth](archive/CMM-013.md) — Version 2.2.3 reclaims disposable build snapshots/unpinned artifacts, guards shared storage admission, and retries cleanup; 13 manager/30 Node checks passed. Existing closed builds reclaimed 50.52 GiB while preserving private source. Watch: next live Editor activation, native test-host crash, and separate-process contention remain unqualified.
+
 - [CMM-009 Harden presence heartbeat and clarify MCP activity logging](archive/CMM-009.md) — Transient Windows presence writes now retry with bounded delay, repeated warnings are throttled, and the inbound view clearly separates custom TCP from official Named Pipe traffic; 26 Node tests and Unity 6 static compilation passed. Watch: live antivirus-lock timing and visual repaint remain environment-dependent.
 
 # IMPROVE / OPTIMIZE
@@ -11,6 +13,8 @@
 - [CMM-005 Rename folder and project to ai-mcp-unity-server](archive/CMM-005.md) — Repository, Node package, consumer paths, Codex MCP registration, and tracker moved to the canonical slug while Unity compatibility IDs remain stable; 14 Node tests and static C# compilation passed. Watch: delete the empty old folder after this Codex task closes.
 
 # FEATURE
+
+- [T-000005 Managed Player storage location](archive/T-000005.md) — Validated local drive override, retention of old storage, and a real qualified Unity standalone Player running from D.
 
 - [CMM-012 Persistent project write permission](archive/CMM-012.md) — Explicit project-scoped Allow Write survives reload/restart; saved-choice startup preserves it and explicit read-only revokes it. Unity 170/Node 30 tests and three-process restart checks passed; Baowan saved opt-in enabled and guarded refresh returned 2.2.0. Watch: live gate query unavailable; no universal uptime claim.
 
