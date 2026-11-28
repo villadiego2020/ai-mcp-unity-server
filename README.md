@@ -2,26 +2,37 @@
 
 ![Unity 6000.0+](https://img.shields.io/badge/Unity-6000.0%2B-222222)
 ![Version 2.2.3](https://img.shields.io/badge/version-2.2.3-2d6cdf)
-![77 Editor tools](https://img.shields.io/badge/tools-77-2d6cdf)
+![77 Unity tools](https://img.shields.io/badge/tools-77-2d6cdf)
 ![MIT](https://img.shields.io/badge/license-MIT-green)
 
-AI Unity MCP Server gives AI clients and the in-Editor chat a shared, evidence-based way to inspect,
-test, and safely change a Unity 6 project. All Unity work goes through one C# dispatcher and one
-explicit write gate; the package is Editor-only and is not included in player builds.
-
-## Requirements
-
-- Unity 6000.0 or newer
-- Node.js 18 or newer only for the Node/TCP transport
-- Optional Unity AI Assistant 2.18.0-pre.2 through 2.18.x for Native MCP compatibility
-- Codex CLI only when using automatic Codex registration
-- `com.unity.pipeline` 0.6.0-exp.1, resolved as a package dependency
-
-Photon Fusion tools activate when Fusion is installed and otherwise return an availability message.
+Connect Codex, another MCP client, or the built-in chat to a Unity 6 project. You can inspect scenes
+and assets, read Console errors, run tests, and make Editor changes with project-level write
+permission. On qualified Windows Editors, you can also build and run a private standalone Player
+for playtesting.
 
 ## Install version 2.2.3
 
-Open `Packages/manifest.json`, add the OpenUPM registry, and pin the package version:
+Use Unity **6000.0 or newer**. Unity Package Manager resolves the package's declared dependencies,
+Unity Pipeline (`com.unity.pipeline` 0.6.0-exp.1) and Unity UI (`com.unity.ugui` 2.0.0).
+
+Add this entry to the existing `dependencies` object in your project's `Packages/manifest.json`.
+It pins the 2.2.3 source to a specific Git commit.
+
+```json
+"com.villadiego.ai-mcp-unity-server": "https://github.com/villadiego2020/ai-mcp-unity-server.git#68f2d1091173bfd41518228d082b060408cbf0b3"
+```
+
+- **Prefer a Git tag?** The latest published tag is `v2.2.1`. Use the same Git URL ending in
+  `#v2.2.1` to install that version.
+- **Working from a local checkout?** In Unity Package Manager, choose **Add package from disk**
+  and select the repository's `package.json`.
+- **Upgrading from 1.0.0?** Replace the old package identity using the [migration and rollback guide](Documentation~/migration-2.0.md).
+
+### OpenUPM availability
+
+The package is pending publication on OpenUPM. Once 2.2.3 appears there, add the registry to
+`scopedRegistries` and use the version number in `dependencies`. Merge these entries into your
+existing manifest.
 
 ```json
 {
@@ -38,129 +49,102 @@ Open `Packages/manifest.json`, add the OpenUPM registry, and pin the package ver
 }
 ```
 
-OpenUPM installation becomes available after the package metadata is accepted and a `v2.2.3` tag is
-published. The same published version can be pinned directly to its immutable Git tag:
+## Connect Codex
 
-```json
-"com.villadiego.ai-mcp-unity-server": "https://github.com/villadiego2020/ai-mcp-unity-server.git#v2.2.3"
-```
+Install Node.js 18 or newer with npm for the Node/TCP connection. Automatic registration uses
+the Codex CLI.
 
-For local package development, use Unity Package Manager's **Add package from disk** and select this
-repository's `package.json`.
+1. Open the Unity project and wait for Package Manager and compilation to finish.
+2. In Unity, open **AI Unity MCP Server → Setup → Configure Codex**.
+3. Run **AI Unity MCP Server → Setup → Doctor** to check the Node runtime, registration, and Editor.
+4. Start a new Codex session. Ask Codex to check `unity_connection_status` and connect using
+   `unity_connect`.
+5. If several Editors match, use `unity_list_instances` and pass the intended `projectPath` or
+   `instanceId` to `unity_connect`. Set `UNITY_PROJECT_PATH` in the MCP client environment to pin
+   discovery to one project.
 
-Upgrading from 1.0.0 is a breaking package identity change. Follow the
-[migration and rollback guide](Documentation~/migration-2.0.md) instead of keeping both identities in
-the same manifest.
+Configure Codex registers `AIUnityMCPServer` globally and reuses its versioned Node runtime cache
+in Local Application Data. New projects and sessions can reuse a valid registration. For other
+Node/TCP clients, use the cached `index.js` path with the [MCP configuration template](Documentation~/.mcp.json.template).
 
-## First run (Node/TCP)
+## Choose a connection
 
-1. Let Unity finish resolving packages and compiling.
-2. Run **AI Unity MCP Server → Setup → Configure Codex**.
-3. Run **AI Unity MCP Server → Setup → Doctor** and resolve every failed check.
-4. Start a new Codex session, then call `unity_connection_status` followed by `unity_connect`.
+| Connection | How to use it | What you get |
+| --- | --- | --- |
+| In-Editor chat | Open **AI Unity MCP Server → Chat** or press **F12** | Unity tools from inside the Editor |
+| Node/TCP | Follow the Codex steps or configure another stdio MCP client | 77 Unity tools, 5 connection tools, and inline screenshots |
+| Unity CLI / MCP | Target the Unity project through the Unity CLI and Pipeline integration | `ai_mcp_list_commands` lists the schemas and `ai_mcp_dispatch` runs the tools |
+| Native Unity MCP | Use Unity AI Assistant 2.18.0-pre.2 through 2.18.x and configure the client through Native Settings | 77 individual tools, local PNG screenshot paths, and no Node requirement |
 
-Setup copies only the Node runtime files into a versioned, content-addressed directory under the
-current user's local application data. This avoids writing npm dependencies into Unity's immutable
-`PackageCache`. A valid cache and matching Codex registration are reused on later projects and
-sessions, so setup does not need to be regenerated each time.
+Open **AI Unity MCP Server → Connections** to check the selected project, Editor identity, write
+state, and client connections. The Activity view shows requests that reach this package's
+dispatcher. Unity's built-in tools use their own permissions and logs.
 
-Other MCP clients can use the shape in [`Documentation~/.mcp.json.template`](Documentation~/.mcp.json.template).
-For registry and Git installs, prefer Setup's stable cached `index.js` path over a `PackageCache` path.
+Unity has deprecated Native MCP in favor of Unity CLI. The package retains the optional adapter
+for supported Assistant versions. See the [Native setup guide](Documentation~/native-mcp.md).
 
-## Use it
+## Inspect, test, and edit
 
-- Open the in-Editor chat with **AI Unity MCP Server → Chat** or `F12`.
-- Use `unity_list_instances` when several Editors are open, then select the intended instance.
-- Use `UNITY_PROJECT_PATH` to pin external discovery to one exact project.
-- Inspect first. Enable **AI Unity MCP Server → Allow Write Commands** only for intended changes.
-- Turn the write gate off after the change. Read-only auto-start also resets it to off.
+- Start with a read-only task such as inspecting the active scene, listing build settings, or
+  reading recent Console errors.
+- To allow changes, enable **AI Unity MCP Server → Allow Write Commands** in the target Editor.
+  Projects start read-only until you opt in. Unity remembers the choice for that exact project path
+  across reconnects, script reloads, and Editor restarts. Turning the switch off saves the read-only
+  choice. **Start Native with Our Writes OFF** also saves it.
+- The loopback Node/TCP server and the other connections share one Unity dispatcher. Mutating
+  commands require the write switch. If a write times out, inspect the project before retrying.
 
-The command manifest currently exposes exactly 77 MCP tools. Four grouped tools implement [managed private testing sessions and Player windows](Documentation~/managed-sessions.md): `unity_session`, `unity_workspace`, `unity_player_build` and `unity_player`. Managed sessions are enabled in ordinary Windows Editors on the exact qualified version **6000.0.75f1**. Other versions fail closed; **6000.5.10f1** remains excluded and has not been requalified after the stability fixes. The existing 73 tools retain their normal availability.
+Use the [command catalogue](Server~/commands.json) for exact tool names and parameters. The tools
+cover scenes, assets, code, builds, runtime diagnostics, Unity Test Runner, and UI Toolkit. Photon
+Fusion tools require Fusion in the project.
 
-Each managed session edits a private saved-source project and runs its own built Player. One build worker processes the queue; applying code changes requires an explicit rebuild and Player restart. Source never merges into main automatically. Semantic input requires a game adapter; isolated saves require opt-in use of the per-run save directory. Separate Players do not automatically isolate shared accounts or external services.
+## Playtest in a private Player
 
-Gameplay/testing requests, including a plain "run Unity", default to the caller's managed private Player flow. Shared Main Editor `play_control` is reserved for an explicit request to use Main Editor Play Mode. If managed execution or an adapter is unavailable, report that limitation without silently switching to shared Main. Connecting, discovery and health/PING checks alone do not register a session, build or launch a Player. This is AI routing guidance supplied by this connector, not a natural-language parser or interception of commands sent directly to another MCP server.
+Managed Players are qualified on **Windows with Unity 6000.0.75f1**. The managed tools reject
+other Editor versions, including 6000.5.10f1. Build with the Windows standalone toolchain and at
+least one saved, enabled build scene.
 
-Managed builds reclaim their immutable build-project copies after the worker exits. The latest successful artifact stays available for an active session; older artifacts and closed-session artifacts are reclaimed once no Player uses them. Editable private workspaces are preserved. New snapshots require headroom within the shared 64 GiB storage budget; an asynchronous monitor cancels builds that exceed it. This is an admission and recovery policy, not an OS disk quota, and Unity can temporarily exceed the budget between measurements. Export wanted private changes before explicitly discarding old workspaces.
+For gameplay and playtest requests, including “run Unity,” the connector guides the AI client
+to use an owned managed session. Shared Main Editor Play Mode is reserved for explicit requests.
+Connection and health checks only check the Editor connection.
 
-New sessions also support asynchronous `unity_workspace action=integration_plan` and paginated `integration_status`: an immutable baseline produces exact Assets deltas, conflicts and unsupported changes outside Assets. Preview never writes Main. Explicit `integration_apply` requires the reviewed plan hash, owner authority and Write Commands ON; its durable job reports source application and import/compile outcomes. `refresh_from_main` forks pristine private source while retaining its old generation and running Players. Neither action happens automatically on close; older sessions without a captured baseline return `BASELINE_UNAVAILABLE`.
+1. Enable **Allow Write Commands** and create or resume an owned `unity_session`. Keep its owner
+   capability private. Wait for the private workspace to be ready.
+2. Edit saved source in the private workspace using `unity_workspace`. Queue a build with
+   `unity_player_build` and wait for it to succeed.
+3. Start the build with `unity_player`. Rebuild and restart the Player to run later edits.
+   Semantic input requires a game adapter. Isolated saves require the game to opt into the
+   per-run save directory.
+4. Use **AI Unity MCP Server → Managed Sessions** to see builds and close Players. Closing
+   preserves private source. To publish Assets changes to Main, explicitly review an integration
+   plan, resolve conflicts, and apply the reviewed plan with writes enabled.
 
-| Area | Tools | Examples |
-|---|---:|---|
-| Connection and compilation | 4 | ping, compile, compile status, server stop |
-| Scene and content | 25 | hierarchy, objects, transforms, prefabs, terrain, materials |
-| Assets, code, and build | 15 | audits, script edits, batch, build, Git status |
-| Runtime diagnostics | 23 | Console, watches, events, screenshots, memory, performance |
-| Test Runner | 2 | start tests, read results |
-| UI Toolkit | 4 | inspect, validate, optimistic apply, semantic playtest |
+New workspaces, build artifacts, and run files live under
+`%LOCALAPPDATA%\AIUnityMCPServer\s\<project-hash>` by default. To use another fixed local drive
+for new sessions, set `AI_UNITY_MCP_MANAGED_STORAGE_BASE` to an existing absolute directory,
+then restart Unity and its launcher. Existing session paths stay where they are.
 
-`Server~/commands.json` is the authoritative command and parameter catalogue. The UI Toolkit workflow
-is described in [UI Toolkit tools](Documentation~/ui-toolkit.md), and Play Mode diagnostics are in
-[runtime inspection](Documentation~/runtime-inspection.md).
-
-## Safety model
-
-- The TCP server binds to loopback only. Projects without an explicit write opt-in start read-only.
-- Allow Write Commands is remembered locally per exact project path across script reloads and Editor restarts.
-  Automatic startup and reconnect preserve that choice; disabling writes persists the opt-out. Other projects
-  and clones have separate preferences. A connection cannot enable writes in a project without an opt-in.
-- Mutating routes are explicitly classified and rejected while the write gate is off.
-- Asset deletion is restricted to project `Assets/` files and uses the operating-system trash.
-- UI Toolkit writes use preview hashes, optimistic concurrency checks, backups, and rollback.
-- Arbitrary C# and script-edit operations are available only behind the write gate.
-- A timed-out write has an unknown outcome. Inspect project state before manually retrying; the legacy
-  Node transport does not provide distributed cancellation or universal write deduplication.
-
-## One toolset, three connections
-
-Open **AI Unity MCP Server → Connections** to see the exact project, Editor identity, write state,
-Native tool counts and connected clients. Choose the connection your client supports:
-
-| Connection | Setup | Shared tools |
-|---|---|---|
-| Native Unity MCP | Install supported Unity AI Assistant, open Connections, start Native with our writes OFF, then use Native Settings to configure your client | All 77 individual tools with full schemas; no additional Node process |
-| Node/TCP | Configure Codex and run Doctor using the first-run steps above | All 77 tools plus 5 multi-Editor connection tools |
-| Unity CLI / MCP | Target this project with Unity CLI and use its MCP setup | `ai_mcp_list_commands` returns all schemas; `ai_mcp_dispatch` executes a command |
-
-The optional Native adapter adds the **AI Unity MCP Server** tool group automatically. Existing group
-and per-tool disables are preserved. It shares the dispatcher, rate limit, per-Editor write gate and
-Activity log with Node and Pipeline. Native tool-name collisions are reported without replacing other
-tools. Registry refresh and domain reload restore our tools without duplicates.
-
-Unity's built-in Native tools keep their own permissions and activity logs. Our write switch does not
-govern those tools. Native client selection must use the exact project shown in Connections.
-Native screenshots return verified local PNG paths for the client to open; the tested Unity relay
-does not forward inline image blocks. Use Node/TCP when the client needs inline MCP images.
-
-Unity has deprecated Native MCP in its Assistant documentation in favor of Unity CLI. This adapter
-supports the installed Native API as a compatibility path; Node and Pipeline remain available if a
-future Assistant version removes that API. See [Native setup](Documentation~/native-mcp.md) and
-[architecture](Documentation~/architecture.md) for the supported boundary.
+Version 2.2.3 reclaims disposable build snapshots and unpinned obsolete Player artifacts while
+preserving private source. Shared storage admission checks headroom against a 64 GiB budget.
+See [managed sessions](Documentation~/managed-sessions.md) for storage limits, recovery, and the
+Main review and apply workflow.
 
 ## Troubleshooting
 
-- **Tools are missing in a new session:** run Configure Codex, confirm Doctor passes, then start a new
-  client session so it reloads the tool list.
-- **Connection is ambiguous:** set `UNITY_PROJECT_PATH` or select an instance explicitly.
-- **A registry/Git install points into PackageCache:** rerun Configure Codex to register the managed
-  runtime cache.
-- **A custom `.mcp.json` was not changed:** this is intentional; Setup does not overwrite unrelated
-  MCP server entries.
-- **Pipeline command discovery fails:** verify the exact Unity project path and installed Pipeline
-  version; the Node transport remains available independently.
-- **Activity is empty:** only requests reaching our dispatcher appear here. Built-in Unity tools
-  have their own logs. Check Connections for the project, Native enabled-tool count and connected clients.
-- **Native tools are missing:** check the AI Unity MCP Server group and per-tool switches in Native
-  Settings. Verify the supported Assistant version; Node and CLI are available independently.
+| Symptom | What to check |
+| --- | --- |
+| Codex cannot see Unity tools | Run **Configure Codex** and **Doctor**, then start a new Codex session. Use **Repair Codex Registration** if setup reports a conflicting entry you intend to replace. |
+| Several Editors match | Choose the exact instance or project path in `unity_connect`. |
+| A command reports writes are off | Check **Allow Write Commands** in the target Editor. |
+| A managed Player cannot start | Confirm the exact Unity version, enabled build scenes, Windows build support, and available storage. Check the build status and worker log. |
+| Native tools are missing | Check the supported Assistant version and the package group and tool switches in Native Settings. |
 
 ## Documentation
 
-- [Architecture and contributor checks](Documentation~/architecture.md)
+- [Managed sessions and private Players](Documentation~/managed-sessions.md)
 - [UI Toolkit tools](Documentation~/ui-toolkit.md)
 - [Runtime inspection](Documentation~/runtime-inspection.md)
-- [2.0 migration and rollback](Documentation~/migration-2.0.md)
+- [Native setup](Documentation~/native-mcp.md)
+- [Migration and rollback](Documentation~/migration-2.0.md)
 - [Changelog](CHANGELOG.md)
-- [MIT license](LICENSE.md)
-
-The bundled IBM Plex Sans Thai Looped font is licensed separately under the SIL Open Font License 1.1
-in `Editor/Fonts/OFL.txt`.
+- [MIT license](LICENSE.md) and [bundled font license](Editor/Fonts/OFL.txt)
