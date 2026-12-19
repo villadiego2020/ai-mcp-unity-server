@@ -5,7 +5,9 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
+using Newtonsoft.Json;
 using UnityEditor;
+using UnityEditor.Compilation;
 using UnityEngine;
 
 namespace AIUnityMCPServer
@@ -15,7 +17,12 @@ namespace AIUnityMCPServer
     {
         const int BASE_PORT = 23457;
         const int PORT_RANGE = 10;
-        const int PRESENCE_SCHEMA_VERSION = 2;
+        const int PRESENCE_SCHEMA_VERSION = 3;
+        const string GuardedPrefix = "/ai-unity-mcp/v1/";
+        const string HealthRoute = GuardedPrefix + "health";
+        const string TargetHeader = "X-AI-Unity-MCP-Listener";
+        const string ProbeLatencyHeader = "X-AI-Unity-MCP-Probe-Ms";
+        const int ConnectionHistoryLimit = 32;
         const double HEARTBEAT_INTERVAL = 2.0;
         const double REGISTRY_SWEEP_INTERVAL = 30.0;
         const double PRESENCE_WARNING_INTERVAL = 30.0;
@@ -27,6 +34,33 @@ namespace AIUnityMCPServer
         static TcpListener _listener;
         static Thread _thread;
         static volatile bool _running;
+        static volatile ListenerIdentity _listenerIdentity;
+        static volatile bool _listenerFaulted;
+        static string _editorPhase = "initializing";
+        static bool _compiling;
+        static bool _reloading;
+        static long _lastBridgeContactUnixMs;
+        static long _lastHeartbeatUnixMs;
+        static int _lastProbeLatencyMs = -1;
+        static readonly List<string> _connectionHistory = new List<string>();
+
+        sealed class ListenerIdentity
+        {
+            public readonly string InstanceId;
+            public readonly string ProjectPath;
+            public readonly string ListenerId;
+            public readonly string Version;
+            public readonly int Pid;
+
+            public ListenerIdentity(string instanceId, string projectPath, string version, int pid)
+            {
+                InstanceId = instanceId;
+                ProjectPath = projectPath;
+                ListenerId = Guid.NewGuid().ToString("N");
+                Version = version;
+                Pid = pid;
+            }
+        }
 
         static string _label;        // "Main" / "Clone 0" / "Clone 1"
         static string _instanceId;
@@ -115,14 +149,18 @@ namespace AIUnityMCPServer
 
             _startedAtUnixMs = UnixMillisecondsNow();
             MCPHandlers.LoadLog();
+            LoadConnectionHistory();
+            RecordConnectionEvent("Editor initialized");
 
             EditorApplication.delayCall += EnsureMcpJson;
+            CompilationPipeline.compilationStarted += _ => SetCompilation(true);
+            CompilationPipeline.compilationFinished += _ => SetCompilation(false);
 
             StartHeartbeat();
 
             if (WasRunning)
                 Start();
-            else if (AutoStartEnabled)
+            else if (AutoStartEnabled && !ManuallyStopped)
                 Start();
             else
             {
@@ -132,12 +170,16 @@ namespace AIUnityMCPServer
 
             AssemblyReloadEvents.beforeAssemblyReload += () =>
             {
+                _reloading = true;
+                UpdateEditorPhase();
+                RecordConnectionEvent("Assembly reload started");
                 MCPHandlers.SaveLog();
                 StopHeartbeat();
                 StopInternal();
             };
             EditorApplication.quitting += () =>
             {
+                RecordConnectionEvent("Editor quitting");
                 MCPHandlers.SaveLog();
                 StopHeartbeat();
                 StopInternal();
@@ -150,6 +192,72 @@ namespace AIUnityMCPServer
 
         public static bool IsRunning => _running;
         public static bool IsAutoStartEnabled => AutoStartEnabled;
+        static bool ManuallyStopped
+        {
+            get => SessionState.GetBool("AIUnityMCPServer_ManuallyStopped", false);
+            set => SessionState.SetBool("AIUnityMCPServer_ManuallyStopped", value);
+        }
+
+        internal static string EditorPhase => Volatile.Read(ref _editorPhase);
+        internal static long LastBridgeContactUnixMs => Interlocked.Read(ref _lastBridgeContactUnixMs);
+        internal static long LastHeartbeatUnixMs => Interlocked.Read(ref _lastHeartbeatUnixMs);
+        internal static int LastProbeLatencyMs => Volatile.Read(ref _lastProbeLatencyMs);
+        internal static int ReconnectCount => SessionState.GetInt("AIUnityMCPServer_ReconnectCount", 0);
+        internal static string[] ConnectionHistory => _connectionHistory.ToArray();
+
+        static string ConnectionHistoryPath() =>
+            Path.Combine(ProjectRoot(), "Library", "AIUnityMCPServer", "connection-history.json");
+
+        static void LoadConnectionHistory()
+        {
+            try
+            {
+                string path = ConnectionHistoryPath();
+                if (!File.Exists(path) || new FileInfo(path).Length > 32 * 1024) return;
+                var entries = JsonConvert.DeserializeObject<string[]>(File.ReadAllText(path));
+                if (entries == null) return;
+                for (int i = Math.Max(0, entries.Length - ConnectionHistoryLimit); i < entries.Length; i++)
+                    if (!string.IsNullOrEmpty(entries[i])) _connectionHistory.Add(entries[i]);
+            }
+            catch (Exception exception)
+            {
+                Debug.LogWarning($"[AI Unity MCP Server] Could not read connection history: {exception.Message}");
+            }
+        }
+
+        static void RecordConnectionEvent(string description)
+        {
+            _connectionHistory.Add($"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}  {description}");
+            if (_connectionHistory.Count > ConnectionHistoryLimit) _connectionHistory.RemoveAt(0);
+            try
+            {
+                string path = ConnectionHistoryPath();
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                WritePresenceAtomically(path, JsonConvert.SerializeObject(_connectionHistory));
+            }
+            catch (Exception exception)
+            {
+                Debug.LogWarning($"[AI Unity MCP Server] Could not save connection history: {exception.Message}");
+            }
+        }
+
+        static void SetCompilation(bool compiling)
+        {
+            _compiling = compiling;
+            if (UpdateEditorPhase()) WriteCurrentPresence();
+        }
+
+        static bool UpdateEditorPhase()
+        {
+            string phase = _reloading ? "reloading"
+                : _compiling || EditorApplication.isCompiling ? "compiling"
+                : EditorApplication.isUpdating ? "importing"
+                : "ready";
+            if (phase == EditorPhase) return false;
+            Volatile.Write(ref _editorPhase, phase);
+            RecordConnectionEvent($"Editor state changed to {phase}");
+            return true;
+        }
 
         const string MENU_START = "AI Unity MCP Server/Server/Start";
         const string MENU_STOP  = "AI Unity MCP Server/Server/Stop";
@@ -208,22 +316,34 @@ namespace AIUnityMCPServer
         {
             if (_running) return;
 
+            ManuallyStopped = false;
             CleanTrigger();
             StopInternal();
 
             if (!TryBind())
             {
+                RecordConnectionEvent("TCP start failed because no port could be bound");
                 Debug.LogWarning($"[AI Unity MCP Server] Could not start: no free port in {BASE_PORT}..{BASE_PORT + PORT_RANGE - 1}. Another instance or stale process may own them.");
+                WriteOfflinePresence();
                 StartWatching();
                 return;
             }
 
+            var identity = new ListenerIdentity(InstanceId, ToForwardSlashes(ProjectRoot()), MCPPackagePaths.PackageVersion(), Pid);
+            _listenerIdentity = identity;
+            _listenerFaulted = false;
             _running = true;
             WasRunning = true;
             StopWatching();
+            UpdateEditorPhase();
             WriteOnlinePresence(); // presence → serverOn:true + actual port
-            _thread = new Thread(Listen) { IsBackground = true, Name = "AIUnityMCPServer-Server" };
+            TcpListener listener = _listener;
+            _thread = new Thread(() => Listen(listener, identity)) { IsBackground = true, Name = "AIUnityMCPServer-Server" };
             _thread.Start();
+            bool restarted = SessionState.GetBool("AIUnityMCPServer_StartedThisEditor", false);
+            if (restarted) SessionState.SetInt("AIUnityMCPServer_ReconnectCount", ReconnectCount + 1);
+            SessionState.SetBool("AIUnityMCPServer_StartedThisEditor", true);
+            RecordConnectionEvent(restarted ? $"TCP recovered on port {_port}" : $"TCP started on port {_port}");
             Debug.Log($"[AI Unity MCP Server] Server started — {Label} @ port {_port}");
         }
 
@@ -268,6 +388,7 @@ namespace AIUnityMCPServer
         public static void Stop()
         {
             WasRunning = false;
+            ManuallyStopped = true;
             StopInternal();
         }
 
@@ -275,6 +396,8 @@ namespace AIUnityMCPServer
         {
             if (!_running && _listener == null) return;
             _running = false;
+            _listenerIdentity = null;
+            _listenerFaulted = false;
             WriteOfflinePresence();
             try { _listener?.Stop(); }
             catch (Exception exception) { Debug.LogWarning($"[AI Unity MCP Server] Stop listener failed: {exception.Message}"); }
@@ -286,6 +409,7 @@ namespace AIUnityMCPServer
             _thread = null;
             _lastWatchCheck = 0;
             StartWatching();
+            RecordConnectionEvent("TCP stopped");
             Debug.Log("[AI Unity MCP Server] Server stopped");
         }
 
@@ -305,7 +429,14 @@ namespace AIUnityMCPServer
         static void HeartbeatUpdate()
         {
             double now = EditorApplication.timeSinceStartup;
-            if (now - _lastHeartbeat < HEARTBEAT_INTERVAL)
+            if (_listenerFaulted)
+            {
+                RecordConnectionEvent("TCP listener exited unexpectedly. Restarting.");
+                StopInternal();
+                Start();
+            }
+            bool phaseChanged = UpdateEditorPhase();
+            if (!phaseChanged && now - _lastHeartbeat < HEARTBEAT_INTERVAL)
             {
                 return;
             }
@@ -389,9 +520,12 @@ namespace AIUnityMCPServer
 
         static void WritePresence(PresenceServerState serverState)
         {
+            long heartbeat = UnixMillisecondsNow();
+            Interlocked.Exchange(ref _lastHeartbeatUnixMs, heartbeat);
             try
             {
                 bool serverOn = serverState == PresenceServerState.Online;
+                string listenerId = serverOn ? _listenerIdentity?.ListenerId : "";
                 string projPath = Directory.GetParent(Application.dataPath)?.FullName ?? "";
                 string proj = Path.GetFileName(projPath);
                 int port = serverOn ? _port : (BASE_PORT + CloneIndex());   // off → preferred
@@ -399,8 +533,9 @@ namespace AIUnityMCPServer
                             + $"\"pid\":{Pid},\"processKind\":\"editor\",\"label\":\"{Escape(Label)}\","
                             + $"\"project\":\"{Escape(proj)}\",\"projectPath\":\"{Escape(ToForwardSlashes(projPath))}\","
                             + $"\"port\":{port},\"serverOn\":{(serverOn ? "true" : "false")},"
-                            + $"\"heartbeatUnixMs\":{UnixMillisecondsNow()},\"startedAtUnixMs\":{_startedAtUnixMs},"
-                            + $"\"packageVersion\":\"{Escape(MCPPackagePaths.PackageVersion())}\"}}";
+                            + $"\"heartbeatUnixMs\":{heartbeat},\"startedAtUnixMs\":{_startedAtUnixMs},"
+                            + $"\"packageVersion\":\"{Escape(MCPPackagePaths.PackageVersion())}\",\"listenerId\":\"{Escape(listenerId)}\","
+                            + $"\"editorPhase\":\"{EditorPhase}\",\"manualStop\":{(ManuallyStopped ? "true" : "false")}}}";
                 foreach (var dir in InstancesDirs())
                 {
                     try { WritePresenceAtomically(Path.Combine(dir, PresenceFileName), json); }
@@ -504,6 +639,15 @@ namespace AIUnityMCPServer
         static double _lastWatchCheck;
         const  double WATCH_INTERVAL = 1.5;
 
+        [Serializable]
+        sealed class StartRequest
+        {
+            public string instanceId;
+            public int pid;
+            public long expiresAtUnixMs;
+            public bool explicitStart;
+        }
+
         static string RequestStartPath()
         {
             string dir = Path.Combine(Application.dataPath, "..", "Library", "AIUnityMCPServer");
@@ -542,7 +686,24 @@ namespace AIUnityMCPServer
                 string p = RequestStartPath();
                 if (File.Exists(p))
                 {
+                    if (new FileInfo(p).Length > 4096)
+                    {
+                        File.Delete(p);
+                        RecordConnectionEvent("Ignored oversized TCP start request");
+                        return;
+                    }
+                    string json = File.ReadAllText(p);
                     File.Delete(p);
+                    var request = JsonUtility.FromJson<StartRequest>(json);
+                    long nowUnixMs = UnixMillisecondsNow();
+                    if (request == null || request.pid != Pid || request.instanceId != InstanceId
+                        || request.expiresAtUnixMs <= nowUnixMs || request.expiresAtUnixMs > nowUnixMs + 60_000
+                        || (ManuallyStopped && !request.explicitStart))
+                    {
+                        RecordConnectionEvent("Ignored expired, mismatched or disabled TCP start request");
+                        return;
+                    }
+                    RecordConnectionEvent(request.explicitStart ? "Received client start request" : "Received automatic recovery request");
                     Debug.Log("[AI Unity MCP Server] request-start detected; starting with this project's saved write permission");
                     Start();
                 }
@@ -660,22 +821,23 @@ namespace AIUnityMCPServer
         static void WriteTextNoBom(string path, string text) =>
             File.WriteAllText(path, text, new System.Text.UTF8Encoding(false));
 
-        static void Listen()
+        static void Listen(TcpListener listener, ListenerIdentity identity)
         {
-            while (_running)
+            while (ReferenceEquals(_listenerIdentity, identity))
             {
                 try
                 {
-                    var client = _listener.AcceptTcpClient();
-                    ThreadPool.QueueUserWorkItem(_ => HandleClient(client));
+                    var client = listener.AcceptTcpClient();
+                    ThreadPool.QueueUserWorkItem(_ => HandleClient(client, identity));
                 }
                 catch (SocketException) { break; }
                 catch (ObjectDisposedException) { break; }
                 catch (Exception e) { Debug.LogError($"[AI Unity MCP Server] Listen error: {e.Message}"); }
             }
+            if (ReferenceEquals(_listenerIdentity, identity)) _listenerFaulted = true;
         }
 
-        static void HandleClient(TcpClient client)
+        static void HandleClient(TcpClient client, ListenerIdentity identity)
         {
             try
             {
@@ -718,6 +880,35 @@ namespace AIUnityMCPServer
                     int qIdx = path.IndexOf('?');
                     string query = qIdx >= 0 ? path.Substring(qIdx + 1) : "";
                     if (qIdx >= 0) path = path.Substring(0, qIdx);
+                    if (path == HealthRoute)
+                    {
+                        if (!ReferenceEquals(_listenerIdentity, identity))
+                        {
+                            WriteTargetMismatch(stream);
+                            return;
+                        }
+                        WriteResponse(stream, 200, ConnectionHealth(identity), identity.ListenerId);
+                        return;
+                    }
+
+                    if (path == "/ping")
+                    {
+                        WriteResponse(stream, 200, "{\"status\":\"ok\",\"version\":\"2.3.0\"}");
+                        return;
+                    }
+
+                    string targetPrefix = GuardedPrefix + identity.ListenerId + "/";
+                    if (!ReferenceEquals(_listenerIdentity, identity)
+                        || !path.StartsWith(targetPrefix, StringComparison.Ordinal))
+                    {
+                        WriteTargetMismatch(stream);
+                        return;
+                    }
+
+                    path = path.Substring(targetPrefix.Length - 1);
+                    Interlocked.Exchange(ref _lastBridgeContactUnixMs, UnixMillisecondsNow());
+                    if (int.TryParse(HeaderValue(headerText, ProbeLatencyHeader), out int latency) && latency >= 0 && latency <= 30_000)
+                        Volatile.Write(ref _lastProbeLatencyMs, latency);
                     if (!string.IsNullOrEmpty(query) && (string.IsNullOrEmpty(body) || body == "{}"))
                         body = QueryToJson(query);
 
@@ -726,7 +917,7 @@ namespace AIUnityMCPServer
                     try { result = MCPHandlers.DispatchFrom("Node/TCP", path, body); }
                     catch (Exception e) { result = $"{{\"error\":\"{Escape(e.Message)}\"}}"; status = 500; }
 
-                    WriteResponse(stream, status, result);
+                    WriteResponse(stream, status, result, identity.ListenerId);
                 }
             }
             catch (Exception e)
@@ -735,11 +926,31 @@ namespace AIUnityMCPServer
             }
         }
 
-        static void WriteResponse(NetworkStream stream, int status, string json)
+        static string ConnectionHealth(ListenerIdentity identity) =>
+            JsonConvert.SerializeObject(new
+            {
+                status = "ok",
+                transportProtocol = 1,
+                instanceId = identity.InstanceId,
+                projectPath = identity.ProjectPath,
+                listenerId = identity.ListenerId,
+                version = identity.Version,
+                pid = identity.Pid,
+                editorPhase = EditorPhase,
+                heartbeatUnixMs = LastHeartbeatUnixMs,
+                writeCommandsAllowed = MCPHandlers.AllowWrites
+            });
+
+        static void WriteTargetMismatch(NetworkStream stream) =>
+            WriteResponse(stream, 409, "{\"code\":\"TARGET_MISMATCH\",\"error\":\"Request does not match this TCP listener. Use the matching 2.3.0 bridge to connect.\"}");
+
+        static void WriteResponse(NetworkStream stream, int status, string json, string listenerId = null)
         {
             byte[] payload = Encoding.UTF8.GetBytes(json ?? "");
             var sb = new StringBuilder();
-            sb.Append($"HTTP/1.1 {status} {(status == 200 ? "OK" : "Internal Server Error")}\r\n");
+            string reason = status == 200 ? "OK" : status == 409 ? "Conflict" : "Internal Server Error";
+            sb.Append($"HTTP/1.1 {status} {reason}\r\n");
+            if (listenerId != null) sb.Append($"{TargetHeader}: {listenerId}\r\n");
             sb.Append("Content-Type: application/json; charset=utf-8\r\n");
             sb.Append($"Content-Length: {payload.Length}\r\n");
             sb.Append("Connection: close\r\n\r\n");
@@ -759,16 +970,18 @@ namespace AIUnityMCPServer
 
         static int ParseContentLength(string header)
         {
+            return int.TryParse(HeaderValue(header, "Content-Length"), out int length) ? length : 0;
+        }
+
+        static string HeaderValue(string header, string name)
+        {
+            string prefix = name + ":";
             foreach (var line in header.Split('\n'))
             {
                 var t = line.Trim();
-                if (t.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
-                {
-                    var v = t.Substring("Content-Length:".Length).Trim();
-                    if (int.TryParse(v, out int len)) return len;
-                }
+                if (t.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return t.Substring(prefix.Length).Trim();
             }
-            return 0;
+            return "";
         }
 
         // request line: "POST /path HTTP/1.1" → "/path"

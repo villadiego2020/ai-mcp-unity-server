@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using UnityEditor;
 using UnityEngine;
 
@@ -26,6 +27,7 @@ namespace AIUnityMCPServer
     public sealed class MCPConnectionsWindow : EditorWindow
     {
         Vector2 scrollPosition;
+        bool showConnectionHistory;
         [MenuItem("AI Unity MCP Server/Connections", priority = 1)]
         public static void Open()
         {
@@ -41,6 +43,7 @@ namespace AIUnityMCPServer
             var native = MCPNativeConnection.Status;
             EditorGUILayout.LabelField("AI Unity MCP Server", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("Project", MCPPackagePaths.ProjectRoot());
+            EditorGUILayout.LabelField("Editor", Application.unityVersion);
             EditorGUILayout.LabelField("Editor instance", MCPServer.InstanceId);
             EditorGUILayout.LabelField("Package", MCPPackagePaths.PackageVersion());
             if (GUILayout.Button("Managed Sessions / Player Windows")) ManagedSessionsWindow.Open();
@@ -65,15 +68,63 @@ namespace AIUnityMCPServer
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Node/TCP and Unity CLI", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("TCP", MCPServer.IsRunning ? $"Running on port {MCPServer.Port}" : "Stopped");
-            if (GUILayout.Button("Start TCP with Writes OFF"))
+            EditorGUILayout.LabelField("Editor status", MCPServer.EditorPhase);
+            EditorGUILayout.LabelField("Heartbeat", HeartbeatAge());
+            EditorGUILayout.LabelField("TCP restarts this Editor run", MCPServer.ReconnectCount.ToString());
+            EditorGUILayout.LabelField("Last verified command", LastBridgeContact());
+            EditorGUILayout.LabelField("Last client latency", MCPServer.LastProbeLatencyMs < 0 ? "No sample" : $"{MCPServer.LastProbeLatencyMs} ms");
+            using (new EditorGUI.DisabledScope(MCPServer.IsRunning))
             {
-                MCPHandlers.AllowWrites = false;
-                MCPServer.Start();
+                if (GUILayout.Button("Reconnect TCP with Saved Write Permission")) MCPServer.Start();
             }
             if (GUILayout.Button("Configure Node Client")) EditorApplication.ExecuteMenuItem("AI Unity MCP Server/Setup/Configure Codex");
-            if (GUILayout.Button("Connection Doctor")) EditorApplication.ExecuteMenuItem("AI Unity MCP Server/Setup/Doctor");
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("Connection Doctor")) EditorApplication.ExecuteMenuItem("AI Unity MCP Server/Setup/Doctor");
+                if (GUILayout.Button("Repair Codex Registration")) EditorApplication.ExecuteMenuItem("AI Unity MCP Server/Setup/Repair Codex Registration");
+            }
+            if (GUILayout.Button("Copy Connection Report")) EditorGUIUtility.systemCopyBuffer = ConnectionReport();
+            showConnectionHistory = EditorGUILayout.Foldout(showConnectionHistory, "Recent Connection Events", true);
+            if (showConnectionHistory)
+            {
+                var events = MCPServer.ConnectionHistory;
+                for (int i = events.Length - 1; i >= 0; i--) EditorGUILayout.LabelField(events[i], EditorStyles.wordWrappedLabel);
+            }
             EditorGUILayout.HelpBox("Unity CLI exposes ai_mcp_list_commands (full tool schemas) and ai_mcp_dispatch. Target this exact project. Activity records all calls to our dispatcher, including Native and Pipeline.", MessageType.None);
             EditorGUILayout.EndScrollView();
+        }
+
+        static string LastBridgeContact()
+        {
+            long contact = MCPServer.LastBridgeContactUnixMs;
+            if (contact == 0) return "No client command received in this Editor domain";
+            return DateTimeOffset.FromUnixTimeMilliseconds(contact).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz");
+        }
+
+        static string HeartbeatAge()
+        {
+            long heartbeat = MCPServer.LastHeartbeatUnixMs;
+            if (heartbeat == 0) return "Waiting for first update";
+            double seconds = Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - heartbeat) / 1000.0;
+            return $"{seconds:F1} seconds ago";
+        }
+
+        static string ConnectionReport()
+        {
+            var report = new StringBuilder("AI Unity MCP Server connection report\n");
+            report.AppendLine($"Project: {MCPPackagePaths.ProjectRoot()}");
+            report.AppendLine($"Unity: {Application.unityVersion}");
+            report.AppendLine($"Package: {MCPPackagePaths.PackageVersion()}");
+            report.AppendLine($"Editor instance: {MCPServer.InstanceId}");
+            report.AppendLine($"Editor status: {MCPServer.EditorPhase}");
+            report.AppendLine($"Heartbeat: {HeartbeatAge()}");
+            report.AppendLine($"TCP restarts this Editor run: {MCPServer.ReconnectCount}");
+            report.AppendLine(MCPServer.IsRunning ? $"TCP: listening on {MCPServer.Port}" : "TCP: stopped");
+            report.AppendLine($"Allow Write Commands: {(MCPHandlers.AllowWrites ? "ON" : "OFF")}");
+            report.AppendLine($"Last verified command: {LastBridgeContact()}");
+            if (MCPServer.LastProbeLatencyMs >= 0) report.AppendLine($"Last client latency: {MCPServer.LastProbeLatencyMs} ms");
+            foreach (string entry in MCPServer.ConnectionHistory) report.AppendLine(entry);
+            return report.ToString();
         }
     }
 }

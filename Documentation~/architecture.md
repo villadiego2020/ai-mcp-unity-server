@@ -12,7 +12,7 @@ Unity CLI -> Unity Pipeline adapter -------------> MCPHandlers.Dispatch
 In-Editor chat ----------------------------------> MCPHandlers.Dispatch
 ```
 
-`Server~/commands.json` is the source of truth for all 73 shared tools. `Server~/index.js`
+`Server~/commands.json` is the source of truth for all 77 shared tools. `Server~/index.js`
 converts the manifest to MCP tools, resolves the intended Editor instance, and sends an HTTP request.
 `MCPServer` accepts loopback requests and marshals Unity API work onto the Editor main thread.
 
@@ -36,13 +36,28 @@ command catalogue.
 
 ## Discovery and targeting
 
-Each interactive Editor publishes schema-v2 presence into the project Library and the current user's
+Each interactive Editor publishes schema-v3 presence into the project Library and the current user's
 machine registry. Entries include a stable instance ID, project path, process ID, port, state,
 package version, and heartbeat. Asset import workers and batch-mode processes do not publish.
 
-Selection is scoped to `UNITY_PROJECT_PATH`, the package's Unity project, or the client's working
-directory. An ambiguous selection returns candidates instead of choosing another project or clone.
-`UNITY_MCP_PORT` can explicitly bypass discovery for diagnostics.
+One stdio process serves one MCP session. The client supplies a Unity workspace through MCP
+roots or its working directory. The location of the installed bridge never establishes the
+project. Keep the global registration free of project-specific overrides. An absolute
+`UNITY_PROJECT_PATH` restricts a dedicated client, and `UNITY_MCP_PORT` restricts discovery to
+a registered endpoint. Neither a port nor a display label proves which Editor received a request.
+
+The selected project path must match exactly, including any clone suffix. Discovery can
+follow a new port for the same project. When the intended Editor is missing, stale or busy,
+the bridge uses bounded recovery before dispatch. Health checks and instance listing do
+not open Unity or create Players. If the client provides no usable project context, select
+the intended project explicitly. Use separate processes for independent chats.
+
+Each TCP listener starts with a fresh listener ID. The bridge checks the health reply against
+the registry before dispatch. The route and listener header identify the current receiver,
+so a different Editor on the same port rejects a delayed request. This guards against
+accidental misrouting. It does not authenticate local users. Use the bundled stdio bridge
+instead of sending legacy raw HTTP commands. A deliberate **Stop** suspends automatic
+recovery until an explicit start or `unity_connect`.
 
 ## Setup and immutable packages
 
@@ -59,11 +74,11 @@ Codex registration, and Editor availability.
 
 - The HTTP server binds only to loopback and limits dispatch rate.
 - Mutating routes are listed explicitly and require the Editor write gate.
-- Auto-start, `unity_connect` and explicit Native read-only start reset only this Editor's write gate to off.
+- Auto-start and remote start restore the saved choice for this project. A new project defaults
+  to read-only. Explicit Native read-only start saves the read-only choice.
 - Destructive asset operations are path-bounded and move files to trash where supported.
-- Manifest routes marked `noRetry` are sent once by the Node client. Other legacy routes may retry a
-  connection failure, so a timed-out write must be treated as having an unknown outcome and inspected
-  before manual retry.
+- Only explicitly retry-safe reads may be replayed after transport failure. A lost write
+  acknowledgement leaves the outcome unknown. Inspect the project before manual retry.
 - The Pipeline adapter adds no cancellation or deduplication protocol. The same timeout rule applies.
 
 ## Native lifecycle and contract

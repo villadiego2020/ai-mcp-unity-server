@@ -3,6 +3,14 @@
 Notable changes are documented here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/).
 
+## [2.3.0] - 2026-12-19
+
+### Changed
+
+- Share one Node registration across Unity workspaces. Bind each session to its intended project and reject mismatched Editors, clones and reused ports.
+- Recover the same Editor on demand after startup, script reload and port changes with bounded waits. Preserve the saved write choice and avoid replaying uncertain mutations.
+- Report Editor lifecycle, connection history and diagnostics in Connections. Upgrade the Editor package and Node bridge together for guarded TCP dispatch.
+
 ## [2.2.3] - 2026-11-03
 
 ### Changed
@@ -97,6 +105,7 @@ and [Semantic Versioning](https://semver.org/).
 - Initial Unity 6 Editor package with an in-Editor chat, Node MCP transport, scene and asset tools, runtime diagnostics, performance inspection, and opt-in write commands.
 - The original package identity was `com.mcpbridge`; it is retained here only as release history for 2.0 migration.
 
+[2.3.0]: https://github.com/villadiego2020/ai-mcp-unity-server/compare/v2.2.3...v2.3.0
 [2.2.3]: https://github.com/villadiego2020/ai-mcp-unity-server/compare/v2.2.2...v2.2.3
 [2.2.2]: https://github.com/villadiego2020/ai-mcp-unity-server/compare/v2.2.1...v2.2.2
 [2.2.1]: https://github.com/villadiego2020/ai-mcp-unity-server/compare/v2.2.0...v2.2.1

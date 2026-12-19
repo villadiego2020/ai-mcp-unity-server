@@ -1,7 +1,7 @@
 # AI Unity MCP Server
 
 ![Unity 6000.0+](https://img.shields.io/badge/Unity-6000.0%2B-222222)
-![Version 2.2.3](https://img.shields.io/badge/version-2.2.3-2d6cdf)
+![Version 2.3.0](https://img.shields.io/badge/version-2.3.0-2d6cdf)
 ![77 Unity tools](https://img.shields.io/badge/tools-77-2d6cdf)
 ![MIT](https://img.shields.io/badge/license-MIT-green)
 
@@ -10,27 +10,23 @@ and assets, read Console errors, run tests, and make Editor changes with project
 permission. On qualified Windows Editors, you can also build and run a private standalone Player
 for playtesting.
 
-## Install version 2.2.3
+## Install version 2.3.0
 
 Use Unity **6000.0 or newer**. Unity Package Manager resolves the package's declared dependencies,
 Unity Pipeline (`com.unity.pipeline` 0.6.0-exp.1) and Unity UI (`com.unity.ugui` 2.0.0).
 
-Add this entry to the existing `dependencies` object in your project's `Packages/manifest.json`.
-It pins the 2.2.3 source to a specific Git commit.
+Use a checkout of [AI Unity MCP Server](https://github.com/villadiego2020/ai-mcp-unity-server.git)
+that contains version 2.3.0. In each Unity project, choose **Add package from disk** in Package Manager and select
+`package.json` from this checkout. Projects can share the same checkout. Install the package
+in every participating Editor and register the Node bridge once for your user account.
+Upgrade both sides together. A 2.3.0 bridge checks the Editor identity before sending commands
+and cannot safely dispatch to a legacy Editor.
 
-```json
-"com.villadiego.ai-mcp-unity-server": "https://github.com/villadiego2020/ai-mcp-unity-server.git#68f2d1091173bfd41518228d082b060408cbf0b3"
-```
-
-- **Prefer a Git tag?** The latest published tag is `v2.2.1`. Use the same Git URL ending in
-  `#v2.2.1` to install that version.
-- **Working from a local checkout?** In Unity Package Manager, choose **Add package from disk**
-  and select the repository's `package.json`.
 - **Upgrading from 1.0.0?** Replace the old package identity using the [migration and rollback guide](Documentation~/migration-2.0.md).
 
 ### OpenUPM availability
 
-The package is pending publication on OpenUPM. Once 2.2.3 appears there, add the registry to
+Once 2.3.0 appears on OpenUPM, add the registry to
 `scopedRegistries` and use the version number in `dependencies`. Merge these entries into your
 existing manifest.
 
@@ -44,7 +40,7 @@ existing manifest.
     }
   ],
   "dependencies": {
-    "com.villadiego.ai-mcp-unity-server": "2.2.3"
+    "com.villadiego.ai-mcp-unity-server": "2.3.0"
   }
 }
 ```
@@ -57,15 +53,32 @@ the Codex CLI.
 1. Open the Unity project and wait for Package Manager and compilation to finish.
 2. In Unity, open **AI Unity MCP Server → Setup → Configure Codex**.
 3. Run **AI Unity MCP Server → Setup → Doctor** to check the Node runtime, registration, and Editor.
-4. Start a new Codex session. Ask Codex to check `unity_connection_status` and connect using
-   `unity_connect`.
-5. If several Editors match, use `unity_list_instances` and pass the intended `projectPath` or
-   `instanceId` to `unity_connect`. Set `UNITY_PROJECT_PATH` in the MCP client environment to pin
-   discovery to one project.
+4. Start a new Codex session in the Unity project. Check `unity_connection_status` for the
+   resolved project. Open another session in a second project to work on both independently.
+5. For clients without a Unity workspace, use `unity_list_instances` and pass an exact
+   project path or instance ID to `unity_connect`. A single open Editor is insufficient
+   evidence of intent. Keep `UNITY_PROJECT_PATH` and `UNITY_MCP_PORT` unset in a shared
+   registration. Use them only to constrain a dedicated client.
 
 Configure Codex registers `AIUnityMCPServer` globally and reuses its versioned Node runtime cache
 in Local Application Data. New projects and sessions can reuse a valid registration. For other
 Node/TCP clients, use the cached `index.js` path with the [MCP configuration template](Documentation~/.mcp.json.template).
+
+### Recovery and project safety
+
+The bridge checks the intended Editor when you send a command. During a reload or restart
+it waits for that project to return and discovers its current port. If project A is unavailable,
+the command cannot fall through to project B or a clone. Reopen A if you closed Unity.
+After a timeout, the next request can recover without changing the registration.
+If a write may have reached Unity, inspect the result before trying again.
+
+If an explicit target change fails, use `unity_connect` to confirm the intended project
+again. This prevents a subsequent command from reaching the previously selected Editor.
+If you stopped the listener manually, use **Server → Start** or `unity_connect` to resume.
+
+Open **AI Unity MCP Server → Connections** for local connection history and diagnostics.
+Use `unity_connection_status` in the affected chat to check what that client can reach.
+See [discovery and targeting](Documentation~/architecture.md#discovery-and-targeting) for the routing rules.
 
 ## Choose a connection
 

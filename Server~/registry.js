@@ -1,16 +1,25 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { fileURLToPath } from "url";
 
-const BRIDGE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SHARED_INSTANCES_DIR = path.join(os.homedir(), ".AIUnityMCPServer", "instances");
-const UNITY_PROJECT_MARKERS = ["Assets", "ProjectSettings"];
+const UNITY_PROJECT_MARKERS = ["ProjectSettings/ProjectVersion.txt", "Packages/manifest.json"];
 const MAX_PARENT_WALK = 12;
 const PRESENCE_SCHEMA_VERSION = 2;
 const DEFAULT_HEARTBEAT_STALE_MS = 15000;
 
-function heartbeatStaleMilliseconds() {
+const warningTimes = new Map();
+
+function warnRegistry(key, message) {
+  const now = Date.now();
+  if (now - (warningTimes.get(key) ?? 0) < 30000) return;
+  // Bound the throttle map even if unreadable or malformed files come and go.
+  if (warningTimes.size >= 128 && !warningTimes.has(key)) warningTimes.delete(warningTimes.keys().next().value);
+  warningTimes.set(key, now);
+  console.error("[AI Unity MCP Server] " + message);
+}
+
+export function heartbeatStaleMilliseconds() {
   const configured = Number(process.env.UNITY_MCP_HEARTBEAT_STALE_MS);
   return Number.isFinite(configured) && configured >= 1000
     ? configured
@@ -22,11 +31,12 @@ export function stripCloneSuffix(projectRoot) {
   return match ? path.join(path.dirname(projectRoot), match[1]) : projectRoot;
 }
 
-function findUnityProjectRoot(startDirectory) {
+export function findUnityProjectRoot(startDirectory) {
   if (!startDirectory) return null;
   let directory = path.resolve(startDirectory);
   for (let depth = 0; depth < MAX_PARENT_WALK; depth++) {
-    const isUnityProject = UNITY_PROJECT_MARKERS.every(marker => fs.existsSync(path.join(directory, marker)));
+    const isUnityProject = fs.existsSync(path.join(directory, "Assets"))
+      && UNITY_PROJECT_MARKERS.some(marker => fs.existsSync(path.join(directory, marker)));
     if (isUnityProject) return directory;
     const parent = path.dirname(directory);
     if (parent === directory) break;
@@ -37,14 +47,14 @@ function findUnityProjectRoot(startDirectory) {
 
 export function preferredProjectRoot() {
   const explicit = process.env.UNITY_PROJECT_PATH;
-  if (explicit && fs.existsSync(explicit)) return path.resolve(explicit);
-  return findUnityProjectRoot(BRIDGE_DIR) || findUnityProjectRoot(process.cwd());
+  return explicit && path.isAbsolute(explicit) ? path.resolve(explicit) : findUnityProjectRoot(process.cwd());
 }
 
-export function instanceDirs() {
+export function instanceDirs(root = preferredProjectRoot()) {
   const directories = [SHARED_INSTANCES_DIR];
-  const root = preferredProjectRoot();
-  if (root) directories.push(path.join(stripCloneSuffix(root), "Library", "AIUnityMCPServer", "instances"));
+  if (root) for (const project of [root, stripCloneSuffix(root)]) {
+    directories.push(path.join(project, "Library", "AIUnityMCPServer", "instances"));
+  }
   return [...new Set(directories)];
 }
 
@@ -55,7 +65,7 @@ function presenceFilesIn(directory) {
       .filter(file => file.endsWith(".json"))
       .map(file => path.join(directory, file));
   } catch (error) {
-    console.error(`[AI Unity MCP Server] Could not read registry ${directory}: ${error.message}`);
+    warnRegistry(directory, `Could not read registry ${directory} (${error.code ?? "I/O error"}).`);
     return [];
   }
 }
@@ -69,13 +79,13 @@ function readPresenceFile(file) {
     entry._modifiedUnixMs = fs.statSync(file).mtimeMs;
     return entry;
   } catch (error) {
-    console.error(`[AI Unity MCP Server] Could not read presence file ${file}: ${error.message}`);
+    warnRegistry(file, `Ignoring unreadable or malformed presence file ${file} (${error.code ?? "invalid JSON"}).`);
     return null;
   }
 }
 
 function isProcessAlive(pid) {
-  if (!pid) return false;
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -100,9 +110,14 @@ export function isSameProject(left, right) {
   return !!left && !!right && normalizedPath(left) === normalizedPath(right);
 }
 
+export function isExactProject(left, right) {
+  return !!left && !!right && exactPath(left) === exactPath(right);
+}
+
 function normalizeEntry(entry) {
   const schemaVersion = Number(entry.schemaVersion || 1);
-  const heartbeatUnixMs = Number(entry.heartbeatUnixMs || entry._modifiedUnixMs || 0);
+  const heartbeatValue = Number(entry.heartbeatUnixMs || entry._modifiedUnixMs || 0);
+  const heartbeatUnixMs = Number.isFinite(heartbeatValue) ? Math.min(Date.now(), heartbeatValue) : 0;
   const heartbeatAgeMs = Math.max(0, Date.now() - heartbeatUnixMs);
   return {
     ...entry,
@@ -122,8 +137,8 @@ function chooseFreshest(left, right) {
   const score = entry => [
     entry.schemaVersion,
     entry.stale ? 0 : 1,
-    entry.serverOn ? 1 : 0,
     entry.heartbeatUnixMs,
+    entry.serverOn ? 1 : 0,
   ];
   const leftScore = score(left);
   const rightScore = score(right);
@@ -134,20 +149,21 @@ function chooseFreshest(left, right) {
 }
 
 function instanceSlot(entry) {
-  return `${normalizedPath(entry.projectPath)}|${String(entry.label || "").toLowerCase()}`;
+  return `${exactPath(entry.projectPath)}|${String(entry.label || "").toLowerCase()}`;
 }
 
-export function listInstances() {
+export function listInstances(root) {
   const byIdentity = new Map();
-  for (const directory of instanceDirs()) {
+  for (const directory of instanceDirs(root)) {
     for (const file of presenceFilesIn(directory)) {
       const raw = readPresenceFile(file);
       if (!raw) continue;
       const entry = normalizeEntry(raw);
+      if (typeof entry.projectPath !== "string" || !path.isAbsolute(entry.projectPath)) continue;
       if (!isProcessAlive(entry.pid)) continue;
       if (entry.schemaVersion >= PRESENCE_SCHEMA_VERSION && entry.processKind !== "editor") continue;
 
-      const identity = entry.instanceId ? `instance:${entry.instanceId}` : `pid:${entry.pid}`;
+      const identity = entry.instanceId ? `instance:${entry.instanceId}|${exactPath(entry.projectPath)}` : `pid:${entry.pid}`;
       const existing = byIdentity.get(identity);
       byIdentity.set(identity, existing ? chooseFreshest(existing, entry) : entry);
     }
@@ -176,30 +192,32 @@ function compareInstances(left, right) {
 }
 
 export function isReachableInstance(instance) {
-  return !!instance && instance.serverOn && !instance.stale && Number.isInteger(instance.port) && instance.port > 0;
+  return !!instance && instance.serverOn && !instance.stale && hasValidPort(instance);
+}
+
+export function hasValidPort(instance) {
+  return Number.isInteger(instance.port) && instance.port > 0 && instance.port <= 65535;
 }
 
 function matchesSelected(entry, selected) {
   if (!selected) return false;
+  if (selected.projectPath && !isExactProject(entry.projectPath, selected.projectPath)) return false;
   if (selected.instanceId) return entry.instanceId === selected.instanceId;
   if (selected.pid) return entry.pid === selected.pid;
   if (selected.port) return entry.port === selected.port;
   return !!selected.projectPath
     && exactPath(entry.projectPath) === exactPath(selected.projectPath)
-    && String(entry.label || "").toLowerCase() === String(selected.label || "").toLowerCase();
+    && (!selected.label || String(entry.label || "").toLowerCase() === String(selected.label).toLowerCase());
 }
 
 export function findMatchingInstances(instances, target) {
   const requested = String(target || "").trim().toLowerCase();
   if (!requested) return [];
   return instances.filter(entry => {
-    const values = [entry.instanceId, entry.pid, entry.port, entry.label, entry.project, entry.projectPath];
+    if (path.isAbsolute(target)) return isExactProject(entry.projectPath, target);
+    const values = [entry.instanceId, entry.pid, entry.port, entry.label, entry.project];
     if (values.some(value => String(value ?? "").toLowerCase() === requested)) return true;
-    try {
-      return !!entry.projectPath && exactPath(entry.projectPath) === exactPath(target);
-    } catch {
-      return false;
-    }
+    return false;
   });
 }
 
@@ -236,10 +254,16 @@ function selectWithinProject(candidates) {
 
 export function resolveInstance(instances, options = {}) {
   const all = [...instances].sort(compareInstances);
+  const preferredRoot = options.preferredRoot ?? null;
+  const scoped = preferredRoot ? all.filter(entry => isExactProject(entry.projectPath, preferredRoot)) : all;
   const target = String(options.target || "").trim();
   if (target) {
-    const matches = findMatchingInstances(all, target);
+    if (preferredRoot && path.isAbsolute(target) && !isExactProject(target, preferredRoot)) {
+      return scopeMismatch(preferredRoot);
+    }
+    const matches = findMatchingInstances(scoped, target);
     if (!matches.length) {
+      if (preferredRoot && findMatchingInstances(all, target).length) return scopeMismatch(preferredRoot);
       return {
         error: {
           code: "NOT_FOUND",
@@ -254,7 +278,10 @@ export function resolveInstance(instances, options = {}) {
   }
 
   if (options.selected) {
-    const selectedMatches = all.filter(entry => matchesSelected(entry, options.selected));
+    if (preferredRoot && options.selected.projectPath && !isExactProject(preferredRoot, options.selected.projectPath)) {
+      return scopeMismatch(preferredRoot);
+    }
+    const selectedMatches = scoped.filter(entry => matchesSelected(entry, options.selected));
     if (selectedMatches.length === 1) return validateReachability(selectedMatches[0], options.requireServerOn, "session-selection");
     if (selectedMatches.length > 1) return ambiguity(selectedMatches, "The selected Unity identity now matches more than one Editor.");
     return {
@@ -262,6 +289,23 @@ export function resolveInstance(instances, options = {}) {
         code: "SELECTED_NOT_FOUND",
         error: "The Unity Editor selected for this MCP session is no longer discoverable.",
         action: "Call unity_list_instances, then unity_connect with the intended target. The bridge will not switch projects silently.",
+        candidates: all.map(candidateSummary),
+      },
+    };
+  }
+
+  if (preferredRoot) {
+    if (scoped.length) {
+      const resolved = selectWithinProject(scoped);
+      return resolved.instance
+        ? validateReachability(resolved.instance, options.requireServerOn, resolved.source)
+        : resolved;
+    }
+    return {
+      error: {
+        code: "NOT_FOUND",
+        error: `No Unity Editor is discoverable for '${preferredRoot}'.`,
+        action: "Open the intended Unity project and allow it to finish loading.",
         candidates: all.map(candidateSummary),
       },
     };
@@ -278,24 +322,17 @@ export function resolveInstance(instances, options = {}) {
     };
   }
 
-  const preferredRoot = options.preferredRoot || preferredProjectRoot();
-  const preferred = preferredRoot ? all.filter(entry => isSameProject(entry.projectPath, preferredRoot)) : [];
-  if (preferred.length) {
-    const resolved = selectWithinProject(preferred);
-    return resolved.instance
-      ? validateReachability(resolved.instance, options.requireServerOn, resolved.source)
-      : resolved;
-  }
+  return ambiguity(all, "This MCP session has no Unity project scope. Confirm the intended project before selecting an Editor.");
+}
 
-  const projectGroups = new Set(all.map(entry => normalizedPath(entry.projectPath)));
-  if (projectGroups.size > 1) {
-    return ambiguity(all, "More than one Unity project is open and this MCP session is not scoped to one of them.");
-  }
-
-  const resolved = selectWithinProject(all);
-  return resolved.instance
-    ? validateReachability(resolved.instance, options.requireServerOn, resolved.source)
-    : resolved;
+function scopeMismatch(root) {
+  return {
+    error: {
+      code: "PROJECT_SCOPE_MISMATCH",
+      error: `The requested Unity Editor is outside the MCP session project '${root}'.`,
+      action: "Open a client session from the intended Unity project.",
+    },
+  };
 }
 
 function validateReachability(instance, requireServerOn, source) {
@@ -304,7 +341,7 @@ function validateReachability(instance, requireServerOn, source) {
       error: {
         code: "NOT_CONNECTED",
         error: `Unity Editor '${instance.label}' is present but its AI Unity MCP Server is offline or stale.`,
-        action: "Call unity_connect to start or reconnect it without enabling write commands.",
+        action: "Check Unity's connection status and retry when the intended Editor is ready.",
         candidates: [candidateSummary(instance)],
       },
       instance,
@@ -317,6 +354,7 @@ function validateReachability(instance, requireServerOn, source) {
 export function pickInstancePort(instances, selectedPort = null) {
   const resolved = resolveInstance(instances, {
     selected: selectedPort ? { port: selectedPort } : null,
+    preferredRoot: preferredProjectRoot(),
     requireServerOn: true,
   });
   return resolved.instance && !resolved.error ? resolved.instance.port : null;

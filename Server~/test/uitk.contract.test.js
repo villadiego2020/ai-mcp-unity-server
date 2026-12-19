@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { fixtureIdentity, guardedRoute, makeUnityProject, writePresence } from "./guarded-fixture.js";
 
 const testDirectory = path.dirname(fileURLToPath(import.meta.url));
 const serverDirectory = path.resolve(testDirectory, "..");
@@ -63,18 +64,18 @@ test("completed UI Toolkit playtest screenshot is returned as MCP image content"
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "uitk-bridge-"));
   const home = path.join(root, "home");
   const project = path.join(root, "UnityProject");
-  const registry = path.join(home, ".AIUnityMCPServer", "instances");
   const screenshot = path.join(root, "snapshot.png");
-  fs.mkdirSync(path.join(project, "Assets"), { recursive: true });
-  fs.mkdirSync(path.join(project, "ProjectSettings"), { recursive: true });
-  fs.mkdirSync(registry, { recursive: true });
+  makeUnityProject(project);
+  const identity = fixtureIdentity(project, "uitk-test");
   fs.writeFileSync(screenshot, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"));
 
   const unity = http.createServer((request, response) => {
+    const route = guardedRoute(request, response, identity);
+    if (!route) return;
     request.resume();
     request.on("end", () => {
       response.writeHead(200, { "Content-Type": "application/json" });
-      response.end(JSON.stringify(request.url === "/uitk/playtest"
+      response.end(JSON.stringify(route === "/uitk/playtest"
         ? { ok: true, status: "done", evidence: { screenshot } }
         : { ok: true }));
     });
@@ -96,18 +97,7 @@ test("completed UI Toolkit playtest screenshot is returned as MCP image content"
     });
     client = new Client({ name: "uitk-contract-tests", version: "1.0.0" });
     await client.connect(transport);
-    fs.writeFileSync(path.join(registry, `${transport.pid}.json`), JSON.stringify({
-      schemaVersion: 2,
-      instanceId: "uitk-test",
-      pid: transport.pid,
-      processKind: "editor",
-      label: "Main",
-      project: "UnityProject",
-      projectPath: project,
-      port: unity.address().port,
-      serverOn: true,
-      heartbeatUnixMs: Date.now(),
-    }));
+    writePresence(home, identity, unity.address().port);
 
     const result = await client.callTool({
       name: "unity_uitk_playtest",

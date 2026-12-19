@@ -110,10 +110,20 @@ test("duplicate labels across projects are ambiguous and never silently selected
   ];
 
   assert.equal(resolveInstance(instances, { target: "Main" }).error.code, "AMBIGUOUS");
-  assert.equal(resolveInstance(instances, { preferredRoot: path.join(os.tmpdir(), "Unrelated") }).error.code, "AMBIGUOUS");
+  assert.equal(resolveInstance(instances, { preferredRoot: path.join(os.tmpdir(), "Unrelated") }).error.code, "NOT_FOUND");
 
   const scoped = resolveInstance(instances, { preferredRoot: projectA });
   assert.equal(scoped.instance.instanceId, "unity-a");
+});
+
+test("a scoped Main and clone remain isolated even when one is the only open Editor", () => {
+  const project = path.join(os.tmpdir(), "McpProjectA");
+  const clone = project + "_clone_1";
+  const onlyClone = [instance({ instanceId: "unity-clone", projectPath: clone, label: "Clone 1" })];
+  assert.equal(resolveInstance(onlyClone, { preferredRoot: project }).error.code, "NOT_FOUND");
+  assert.equal(resolveInstance(onlyClone, { preferredRoot: project, target: clone }).error.code, "PROJECT_SCOPE_MISMATCH");
+  assert.equal(resolveInstance(onlyClone, { preferredRoot: clone }).instance.instanceId, "unity-clone");
+  assert.equal(resolveInstance(onlyClone).error.code, "AMBIGUOUS");
 });
 
 test("a lost session selection does not fail over to another project", () => {
@@ -139,7 +149,7 @@ test("stale or offline presence is not reachable", () => {
   const offline = instance({ serverOn: false });
   assert.equal(isReachableInstance(stale), false);
   assert.equal(isReachableInstance(offline), false);
-  assert.equal(resolveInstance([stale], { requireServerOn: true }).error.code, "NOT_CONNECTED");
+  assert.equal(resolveInstance([stale], { target: stale.instanceId, requireServerOn: true }).error.code, "NOT_CONNECTED");
 });
 
 test("explicit selectors require exact matches", () => {

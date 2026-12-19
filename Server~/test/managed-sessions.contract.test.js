@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { LoggingMessageNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { fixtureIdentity, guardedRoute, makeUnityProject, writePresence } from "./guarded-fixture.js";
 
 const serverDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const commands = JSON.parse(fs.readFileSync(path.join(serverDirectory, "commands.json"), "utf8")).commands;
@@ -30,25 +31,31 @@ test("four managed tools publish bounded ownership and lifecycle contracts", () 
 
 test("managed schemas reach Node discovery and completed Player frames return inline PNG", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-managed-tools-"));
+  const project = path.join(root, "UnityProject");
+  makeUnityProject(project);
+  const identity = fixtureIdentity(project);
   const screenshot = path.join(root, "player.png");
   fs.writeFileSync(screenshot, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"));
   const received = [];
   const unity = http.createServer((request, response) => {
+    const route = guardedRoute(request, response, identity);
+    if (!route) return;
     let body = "";
     request.setEncoding("utf8");
     request.on("data", chunk => { body += chunk; });
     request.on("end", () => {
-      received.push({ path: request.url, body: JSON.parse(body) });
+      received.push({ path: route, body: JSON.parse(body) });
       response.writeHead(200, { "Content-Type": "application/json" });
-      response.end(JSON.stringify(request.url === "/managed/player"
+      response.end(JSON.stringify(route === "/managed/player"
         ? { runs: [], command: { state: "done", runId: "run-fixture", screenshot } }
         : { sessionId: "session-fixture", state: "snapshotting", capability: "fixture-capability" }));
     });
   });
   await new Promise(resolve => unity.listen(0, "127.0.0.1", resolve));
+  writePresence(root, identity, unity.address().port);
   const transport = new StdioClientTransport({
     command: process.execPath, args: [path.join(serverDirectory, "index.js")], cwd: root, stderr: "pipe",
-    env: { ...process.env, HOME: root, USERPROFILE: root, UNITY_MCP_PORT: String(unity.address().port) },
+    env: { ...process.env, HOME: root, USERPROFILE: root, UNITY_PROJECT_PATH: project },
   });
   const client = new Client({ name: "managed-contract-tests", version: "1.0.0" });
   try {
@@ -75,8 +82,8 @@ test("managed schemas reach Node discovery and completed Player frames return in
 test("connected owners receive closure notifications without polling and never receive another owner's event", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-owner-notifications-"));
   const project = path.join(root, "UnityProject");
-  fs.mkdirSync(path.join(project, "Assets"), { recursive: true });
-  fs.mkdirSync(path.join(project, "ProjectSettings"), { recursive: true });
+  makeUnityProject(project);
+  const identity = fixtureIdentity(project, "owner-fixture");
   const registryDirectory = path.join(project, "Library", "AIUnityMCPServer", "managed-sessions");
   fs.mkdirSync(registryDirectory, { recursive: true });
   const registryPath = path.join(registryDirectory, "registry.json");
@@ -92,10 +99,12 @@ test("connected owners receive closure notifications without polling and never r
   save();
   const requests = [];
   const unity = http.createServer((request, response) => {
+    const route = guardedRoute(request, response, identity);
+    if (!route) return;
     let body = "";
     request.setEncoding("utf8"); request.on("data", chunk => { body += chunk; });
     request.on("end", () => {
-      const args = JSON.parse(body); requests.push({ path: request.url, action: args.action });
+      const args = JSON.parse(body); requests.push({ path: route, action: args.action });
       const label = args.action === "register" ? args.label : args.sessionId?.slice(-1);
       const session = state.sessions.find(item => item.label === label);
       const allowed = session && (args.action === "register" || args.capability === capabilities[label]);
@@ -116,15 +125,13 @@ test("connected owners receive closure notifications without polling and never r
     for (const label of ["A", "B"]) {
       const home = path.join(root, label); fs.mkdirSync(home, { recursive: true });
       const transport = new StdioClientTransport({ command: process.execPath, args: [path.join(serverDirectory, "index.js")], cwd: root, stderr: "pipe",
-        env: { ...process.env, HOME: home, USERPROFILE: home, UNITY_MCP_PORT: String(unity.address().port) } });
+        env: { ...process.env, HOME: home, USERPROFILE: home, UNITY_PROJECT_PATH: project } });
       const client = new Client({ name: `owner-${label}`, version: "1.0.0" });
       client.setNotificationHandler(LoggingMessageNotificationSchema, notification => {
         received[label].push(notification.params.data); pending[label]?.(notification.params.data); delete pending[label];
       });
       await client.connect(transport); connections.push({ label, client, transport });
-      const presence = path.join(home, ".AIUnityMCPServer", "instances"); fs.mkdirSync(presence, { recursive: true });
-      fs.writeFileSync(path.join(presence, `${transport.pid}.json`), JSON.stringify({ schemaVersion: 2, instanceId: "owner-fixture", pid: transport.pid,
-        processKind: "editor", label: "Main", projectPath: project, port: unity.address().port, serverOn: true, heartbeatUnixMs: Date.now() }));
+      writePresence(home, identity, unity.address().port);
       const result = await client.callTool({ name: "unity_session", arguments: { action: "register", label, requestId: `register-${label}` } });
       assert.match(JSON.parse(result.content[0].text).notificationDelivery, /notifications\/message/);
     }
@@ -142,7 +149,7 @@ test("connected owners receive closure notifications without polling and never r
     state.sessions[1].events.push({ sequence: 1, time: Date.now(), type: "player_closed", runId: "run-B", jobId: "build-B", reason: "owner_closed" });
     save(); assert.equal((await second).runId, "run-B");
     assert.equal(received.A.length, 1);
-    assert.equal(requests.length, 3, "notifications must not generate health or event-poll HTTP requests");
+    assert.equal(requests.length, 3, "notifications must not generate guarded command requests");
     const publicMessages = JSON.stringify(received);
     assert.equal(publicMessages.includes(capabilities.A), false);
     assert.equal(publicMessages.includes(capabilities.B), false);

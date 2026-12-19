@@ -2,10 +2,7 @@
   "mcpServers": {
     "AIUnityMCPServer": {
       "command": "node",
-      "args": ["<runtime-cache>/index.js"],
-      "env": {
-        "UNITY_PROJECT_PATH": "<absolute-path-to-unity-project>"
-      }
+      "args": ["<runtime-cache>/index.js"]
     }
   }
 }
