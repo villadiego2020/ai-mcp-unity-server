@@ -58,13 +58,16 @@ function verifyManifest() {
   }
   assert.deepEqual(root.files, [
     "Editor",
+    "Editor.meta",
     "Runtime",
+    "Runtime.meta",
     "Server~/commands.json",
     "Server~/index.js",
     "Server~/package.json",
     "Server~/package-lock.json",
     "Server~/registry.js",
     "Documentation~",
+    "Tools~/LocalEditor/install.mjs",
     "Tests",
     "README.md",
     "CHANGELOG.md",
@@ -159,11 +162,11 @@ function verifyTarball() {
     : execFileSync("npm", npmArguments, commandOptions);
   const result = JSON.parse(output)[0];
   const names = result.files.map(file => file.path.replaceAll("\\", "/"));
-  const allowed = /^(package\.json|README\.md|CHANGELOG\.md|LICENSE\.md|Editor\/|Runtime\/|Server~\/|Documentation~\/|Tests\/)/;
-  const forbidden = /(^|\/)(\.agent-memory|\.claude|\.github|Tools~|node_modules|Library|Temp|Logs|obj|cache)(\/|$)|(^|\/)(\.env|\.npmrc|id_rsa|.*\.(pem|pfx|key))$/i;
+  const allowed = /^(package\.json|README\.md|CHANGELOG\.md|LICENSE\.md|Editor\.meta$|Runtime\.meta$|Editor\/|Runtime\/|Server~\/|Documentation~\/|Tests\/|Tools~\/LocalEditor\/install\.mjs$)/;
+  const forbidden = /(^|\/)(\.agent-memory|\.claude|\.github|node_modules|Library|Temp|Logs|obj|cache)(\/|$)|(^|\/)(\.env|\.npmrc|id_rsa|.*\.(pem|pfx|key))$/i;
   assert.deepEqual(names.filter(name => !allowed.test(name)), []);
   assert.deepEqual(names.filter(name => forbidden.test(name)), []);
-  for (const required of ["package.json", "LICENSE.md", "Server~/index.js", "Server~/commands.json", "Server~/package-lock.json", "Editor/AIUnityMCPServer.Editor.asmdef", "Runtime/AIUnityMCPServer.Runtime.asmdef", "Runtime/ManagedPlayerCompanion.cs"]) {
+  for (const required of ["package.json", "LICENSE.md", "Server~/index.js", "Server~/commands.json", "Server~/package-lock.json", "Editor/AIUnityMCPServer.Editor.asmdef", "Runtime/AIUnityMCPServer.Runtime.asmdef", "Runtime/ManagedPlayerCompanion.cs", "Tools~/LocalEditor/install.mjs", "Editor.meta", "Runtime.meta"]) {
     assert.ok(names.includes(required), `tarball is missing ${required}`);
   }
 }

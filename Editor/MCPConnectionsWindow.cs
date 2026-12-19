@@ -46,6 +46,8 @@ namespace AIUnityMCPServer
             EditorGUILayout.LabelField("Editor", Application.unityVersion);
             EditorGUILayout.LabelField("Editor instance", MCPServer.InstanceId);
             EditorGUILayout.LabelField("Package", MCPPackagePaths.PackageVersion());
+            bool localEditorInstall = MCPPackagePaths.IsLocalEditorInstall();
+            EditorGUILayout.LabelField("Installation", localEditorInstall ? "Local Editor Mode" : "Unity Package Manager");
             if (GUILayout.Button("Managed Sessions / Player Windows")) ManagedSessionsWindow.Open();
             EditorGUILayout.Space();
             bool writes = MCPHandlers.AllowWrites;
@@ -66,7 +68,7 @@ namespace AIUnityMCPServer
             EditorGUILayout.HelpBox("Enable the AI Unity MCP Server tool group in Native Settings if previously disabled. Native uses Unity's existing relay; it starts no extra Node process. Unity is migrating Native MCP to Unity CLI.", MessageType.Info);
 
             EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Node/TCP and Unity CLI", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField(localEditorInstall ? "Node/TCP" : "Node/TCP and Unity CLI", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("TCP", MCPServer.IsRunning ? $"Running on port {MCPServer.Port}" : "Stopped");
             EditorGUILayout.LabelField("Editor status", MCPServer.EditorPhase);
             EditorGUILayout.LabelField("Heartbeat", HeartbeatAge());
@@ -90,7 +92,9 @@ namespace AIUnityMCPServer
                 var events = MCPServer.ConnectionHistory;
                 for (int i = events.Length - 1; i >= 0; i--) EditorGUILayout.LabelField(events[i], EditorStyles.wordWrappedLabel);
             }
-            EditorGUILayout.HelpBox("Unity CLI exposes ai_mcp_list_commands (full tool schemas) and ai_mcp_dispatch. Target this exact project. Activity records all calls to our dispatcher, including Native and Pipeline.", MessageType.None);
+            EditorGUILayout.HelpBox(localEditorInstall
+                ? "Local Editor Mode uses Node/TCP without adding the Unity Pipeline package. Target this exact project."
+                : "Unity CLI exposes ai_mcp_list_commands (full tool schemas) and ai_mcp_dispatch. Target this exact project. Activity records all calls to our dispatcher, including Native and Pipeline.", MessageType.None);
             EditorGUILayout.EndScrollView();
         }
 

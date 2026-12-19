@@ -1,7 +1,7 @@
 # AI Unity MCP Server
 
 ![Unity 6000.0+](https://img.shields.io/badge/Unity-6000.0%2B-222222)
-![Version 2.3.0](https://img.shields.io/badge/version-2.3.0-2d6cdf)
+![Version 2.4.0](https://img.shields.io/badge/version-2.4.0-2d6cdf)
 ![77 Unity tools](https://img.shields.io/badge/tools-77-2d6cdf)
 ![MIT](https://img.shields.io/badge/license-MIT-green)
 
@@ -10,23 +10,63 @@ and assets, read Console errors, run tests, and make Editor changes with project
 permission. On qualified Windows Editors, you can also build and run a private standalone Player
 for playtesting.
 
-## Install version 2.3.0
+## What's new in 2.4.0
 
-Use Unity **6000.0 or newer**. Unity Package Manager resolves the package's declared dependencies,
+**Local Editor Mode** lets you use MCP in a shared Unity project without adding it to
+`Packages/manifest.json` or `Packages/packages-lock.json`. Teammates can keep their existing
+setup. The installer leaves Git hooks, the shared `.gitignore`, and `.mcp.json` untouched.
+
+The local copy runs in the Editor. Only private Managed Player build snapshots enable the
+runtime companion. See the [2.4.0 changelog](CHANGELOG.md#240---2026-12-19) for details.
+
+## Install version 2.4.0
+
+Choose **one** installation per Unity 6 project.
+
+| Choose | When to use it | Unity Pipeline adapter |
+| --- | --- | --- |
+| [Local Editor Mode](#local-editor-mode) | You want MCP on your machine without changing the team's package dependencies. | Omitted |
+| [Unity Package Manager](#unity-package-manager) | You want a project dependency or need the Unity CLI commands. | Included |
+
+### Local Editor Mode
+
+Use Git and Node.js 18 or newer. The project must already resolve Newtonsoft JSON, Unity UI,
+and Unity Test Framework, and Git must ignore Unity's `Library/` directory.
+
+**Moving from an embedded copy?** Back it up outside the project, then remove the old
+`Packages/com.villadiego.ai-mcp-unity-server` folder. Let Unity resolve dependencies and
+close the Editor. Review any existing lockfile changes separately. If the team tracks the
+package, coordinate its removal before switching modes.
+
+With the target Editor closed, run these commands from the 2.4.0 source directory.
+Replace the example path with the folder containing the project's `Assets` and `Packages`.
+
+```sh
+node Tools~/LocalEditor/install.mjs plan --project "/path/to/UnityProject"
+node Tools~/LocalEditor/install.mjs install --project "/path/to/UnityProject"
+```
+
+The installer adds `Assets/AIUnityMCPServerLocal/` and its sibling `.meta` to Git's local
+`info/exclude`. Reopen Unity and check **AI Unity MCP Server → Connections → Installation**
+for **Local Editor Mode**. Compare `git status --short` with the pre-install state.
+For updates, removal, and backup locations, see the [Local Editor guide](Documentation~/local-editor.md#update-or-uninstall).
+
+### Unity Package Manager
+
+Unity Package Manager resolves the package's declared dependencies,
 Unity Pipeline (`com.unity.pipeline` 0.6.0-exp.1) and Unity UI (`com.unity.ugui` 2.0.0).
 
 Use a checkout of [AI Unity MCP Server](https://github.com/villadiego2020/ai-mcp-unity-server.git)
-that contains version 2.3.0. In each Unity project, choose **Add package from disk** in Package Manager and select
+that contains version 2.4.0. In each Unity project, choose **Add package from disk** in Package Manager and select
 `package.json` from this checkout. Projects can share the same checkout. Install the package
 in every participating Editor and register the Node bridge once for your user account.
-Upgrade both sides together. A 2.3.0 bridge checks the Editor identity before sending commands
-and cannot safely dispatch to a legacy Editor.
+The Node bridge and Editor need guarded TCP support introduced in 2.3.0.
 
 - **Upgrading from 1.0.0?** Replace the old package identity using the [migration and rollback guide](Documentation~/migration-2.0.md).
 
-### OpenUPM availability
+#### OpenUPM availability
 
-Once 2.3.0 appears on OpenUPM, add the registry to
+Once 2.4.0 appears on OpenUPM, add the registry to
 `scopedRegistries` and use the version number in `dependencies`. Merge these entries into your
 existing manifest.
 
@@ -40,7 +80,7 @@ existing manifest.
     }
   ],
   "dependencies": {
-    "com.villadiego.ai-mcp-unity-server": "2.3.0"
+    "com.villadiego.ai-mcp-unity-server": "2.4.0"
   }
 }
 ```
@@ -86,7 +126,7 @@ See [discovery and targeting](Documentation~/architecture.md#discovery-and-targe
 | --- | --- | --- |
 | In-Editor chat | Open **AI Unity MCP Server → Chat** or press **F12** | Unity tools from inside the Editor |
 | Node/TCP | Follow the Codex steps or configure another stdio MCP client | 77 Unity tools, 5 connection tools, and inline screenshots |
-| Unity CLI / MCP | Target the Unity project through the Unity CLI and Pipeline integration | `ai_mcp_list_commands` lists the schemas and `ai_mcp_dispatch` runs the tools |
+| Unity CLI / MCP | Use the standard Unity Package Manager installation with Pipeline | `ai_mcp_list_commands` lists the schemas and `ai_mcp_dispatch` runs the tools |
 | Native Unity MCP | Use Unity AI Assistant 2.18.0-pre.2 through 2.18.x and configure the client through Native Settings | 77 individual tools, local PNG screenshot paths, and no Node requirement |
 
 Open **AI Unity MCP Server → Connections** to check the selected project, Editor identity, write
@@ -148,12 +188,14 @@ Main review and apply workflow.
 | --- | --- |
 | Codex cannot see Unity tools | Run **Configure Codex** and **Doctor**, then start a new Codex session. Use **Repair Codex Registration** if setup reports a conflicting entry you intend to replace. |
 | Several Editors match | Choose the exact instance or project path in `unity_connect`. |
+| MCP reappears in `packages-lock.json` | Check for an embedded copy or a manifest dependency. Git exclusions alone cannot stop Unity from resolving a package. Follow the [Local Editor migration steps](#local-editor-mode). |
 | A command reports writes are off | Check **Allow Write Commands** in the target Editor. |
 | A managed Player cannot start | Confirm the exact Unity version, enabled build scenes, Windows build support, and available storage. Check the build status and worker log. |
 | Native tools are missing | Check the supported Assistant version and the package group and tool switches in Native Settings. |
 
 ## Documentation
 
+- [Local Editor Mode](Documentation~/local-editor.md)
 - [Managed sessions and private Players](Documentation~/managed-sessions.md)
 - [UI Toolkit tools](Documentation~/ui-toolkit.md)
 - [Runtime inspection](Documentation~/runtime-inspection.md)

@@ -29,7 +29,7 @@ export function guardedRoute(request, response, identity, healthOptions = {}) {
     request.resume();
     response.writeHead(200, { [header]: identity.listenerId, "Content-Type": "application/json" });
     response.end(JSON.stringify({
-      status: "ok", transportProtocol: 1, version: "2.3.0", editorPhase: "ready",
+      status: "ok", transportProtocol: 1, version: "2.4.0", editorPhase: "ready",
       writeCommandsAllowed: false, heartbeatUnixMs: Date.now(), ...identity, ...healthOptions,
     }));
     return null;

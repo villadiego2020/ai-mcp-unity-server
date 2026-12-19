@@ -3,6 +3,17 @@
 Notable changes are documented here using [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/).
 
+## [2.4.0] - 2026-12-19
+
+### Added
+
+- Install a project-local Editor copy with Git exclusions and without adding a Unity package dependency or modifying MCP client configuration.
+- Update or uninstall Local Editor Mode through a checked installer that preserves the previous copy for recovery.
+
+### Changed
+
+- Local Editor Mode uses the project's existing dependencies and omits the Unity Pipeline adapter. Managed Player workers enable the runtime companion in their isolated build snapshots.
+
 ## [2.3.0] - 2026-12-19
 
 ### Changed
@@ -105,6 +116,7 @@ and [Semantic Versioning](https://semver.org/).
 - Initial Unity 6 Editor package with an in-Editor chat, Node MCP transport, scene and asset tools, runtime diagnostics, performance inspection, and opt-in write commands.
 - The original package identity was `com.mcpbridge`; it is retained here only as release history for 2.0 migration.
 
+[2.4.0]: https://github.com/villadiego2020/ai-mcp-unity-server/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/villadiego2020/ai-mcp-unity-server/compare/v2.2.3...v2.3.0
 [2.2.3]: https://github.com/villadiego2020/ai-mcp-unity-server/compare/v2.2.2...v2.2.3
 [2.2.2]: https://github.com/villadiego2020/ai-mcp-unity-server/compare/v2.2.1...v2.2.2

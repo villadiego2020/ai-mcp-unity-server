@@ -203,6 +203,8 @@ namespace AIUnityMCPServer
 
         static void ValidateRelative(string path)
         {
+            if (MCPPackagePaths.IsLocalEditorAsset(path))
+                throw new ManagedIntegrationException("UNSAFE_PATH", "Local Editor installation files cannot be published to Main.");
             if (string.IsNullOrWhiteSpace(path) || Path.IsPathRooted(path) || path.Contains('\\') || !Scopes.Any(scope => path.StartsWith(scope + "/", StringComparison.Ordinal)) ||
                 path.Split('/').Any(part => part.Length == 0 || part == "." || part == ".." || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || Excluded(part)))
                 throw new ManagedIntegrationException("UNSAFE_PATH", "Integration supports only safe, non-secret relative source paths.");
@@ -240,6 +242,7 @@ namespace AIUnityMCPServer
                     continue;
                 }
                 string path = relative + "/" + name;
+                if (MCPPackagePaths.IsLocalEditorAsset(path)) continue;
                 ValidateRelative(path); ManagedSessionFiles.CheckPathLength(entry);
                 bool directoryEntry = Directory.Exists(entry);
                 long length = directoryEntry ? 0 : new FileInfo(entry).Length;

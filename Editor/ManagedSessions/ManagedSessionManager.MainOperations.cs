@@ -59,7 +59,7 @@ namespace AIUnityMCPServer
             {
                 build.state = "snapshotting";
                 var session = state.sessions.First(item => item.id == build.sessionId);
-                StartCopy(build.id, token => new ManagedSnapshotResult(ManagedSessionFiles.Snapshot(session.workspace, build.project, false, token)));
+                StartCopy(build.id, token => new ManagedSnapshotResult(ManagedSessionFiles.SnapshotForBuild(session.workspace, build.project, token)));
             }
         }
         bool EarlierWorkPending(long order) => state.sessions.Any(item => item.workOrder < order && (item.state == "queued" || item.state == "snapshotting")) ||

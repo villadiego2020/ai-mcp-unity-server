@@ -8,10 +8,27 @@ namespace AIUnityMCPServer
     {
         const string AssemblyDefinitionName = "AIUnityMCPServer.Editor";
         const string AssemblyDefinitionFileName = AssemblyDefinitionName + ".asmdef";
+        internal const string LocalAssetName = "AIUnityMCPServerLocal";
+        const string LocalDataName = ".ai-unity-mcp";
         static string _packageVersion = "";
+
+        [Serializable]
+        sealed class LocalInstallReceipt
+        {
+            public string version = "";
+        }
 
         public static string ProjectRoot() =>
             Path.GetFullPath(Path.Combine(UnityEngine.Application.dataPath, ".."));
+
+        internal static string LocalAssetRoot(string project) => Path.Combine(project, "Assets", LocalAssetName);
+        internal static string LocalDataRoot(string project) => Path.Combine(LocalAssetRoot(project), LocalDataName);
+        internal static string LocalReceiptPath(string project) => Path.Combine(LocalDataRoot(project), "installation.json");
+        internal static bool IsLocalEditorInstall() => CurrentPackage() == null && File.Exists(LocalReceiptPath(ProjectRoot()));
+        internal static bool IsLocalEditorAsset(string relativePath) =>
+            !string.IsNullOrEmpty(relativePath) && (relativePath.Equals("Assets/" + LocalAssetName, StringComparison.OrdinalIgnoreCase)
+            || relativePath.Equals("Assets/" + LocalAssetName + ".meta", StringComparison.OrdinalIgnoreCase)
+            || relativePath.StartsWith("Assets/" + LocalAssetName + "/", StringComparison.OrdinalIgnoreCase));
 
         public static string PackageRoot()
         {
@@ -23,11 +40,12 @@ namespace AIUnityMCPServer
                 return package.resolvedPath;
             }
 
-            return FindPackageRootFromAssemblyDefinition();
+            return File.Exists(LocalReceiptPath(ProjectRoot())) ? LocalAssetRoot(ProjectRoot()) : FindPackageRootFromAssemblyDefinition();
         }
 
         public static string ServerDirectory()
         {
+            if (IsLocalEditorInstall()) return Path.Combine(LocalDataRoot(ProjectRoot()), "Server~");
             string root = PackageRoot();
             return string.IsNullOrEmpty(root) ? "" : Path.Combine(root, "Server~");
         }
@@ -73,7 +91,17 @@ namespace AIUnityMCPServer
             }
 
             var package = CurrentPackage();
-            _packageVersion = package == null || string.IsNullOrEmpty(package.version) ? "unknown" : package.version;
+            if (package != null && !string.IsNullOrEmpty(package.version))
+            {
+                _packageVersion = package.version;
+            }
+            else
+            {
+                string receipt = LocalReceiptPath(ProjectRoot());
+                _packageVersion = File.Exists(receipt)
+                    ? UnityEngine.JsonUtility.FromJson<LocalInstallReceipt>(File.ReadAllText(receipt))?.version ?? "unknown"
+                    : "unknown";
+            }
             return _packageVersion;
         }
 

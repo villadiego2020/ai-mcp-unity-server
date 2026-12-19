@@ -730,6 +730,7 @@ namespace AIUnityMCPServer
         {
             try
             {
+                if (MCPPackagePaths.IsLocalEditorInstall()) return;
                 string projectRoot = ProjectRoot();
                 string mcpPath = Path.Combine(projectRoot, ".mcp.json");
                 string argsPath = McpArgsPath(serverEntry, projectRoot);
@@ -893,7 +894,7 @@ namespace AIUnityMCPServer
 
                     if (path == "/ping")
                     {
-                        WriteResponse(stream, 200, "{\"status\":\"ok\",\"version\":\"2.3.0\"}");
+                        WriteResponse(stream, 200, MCPHandlers.Ping());
                         return;
                     }
 

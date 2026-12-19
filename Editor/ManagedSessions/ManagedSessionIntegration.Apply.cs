@@ -272,6 +272,7 @@ namespace AIUnityMCPServer
                     foreach (string path in Directory.EnumerateFileSystemEntries(parent))
                     {
                         ManagedSessionFiles.RejectLink(path);
+                        if (MCPPackagePaths.IsLocalEditorAsset(path.Substring(workspace.Length + 1).Replace('\\', '/'))) continue;
                         if (Excluded(Path.GetFileName(path))) throw new ManagedIntegrationException("UNSAFE_PATH", "Excluded source appeared during workspace verification.");
                         if (records.Count >= MaximumEntries) throw new ManagedIntegrationException("INTEGRATION_LIMIT", "Workspace verification exceeds its entry bound.");
                         bool folder = Directory.Exists(path);
@@ -300,7 +301,9 @@ namespace AIUnityMCPServer
             {
                 ManagedSessionFiles.RejectLink(path); string name = Path.GetFileName(path);
                 if (Excluded(name)) continue;
-                string key = relative + "/" + name; ValidateRelative(key);
+                string key = relative + "/" + name;
+                if (MCPPackagePaths.IsLocalEditorAsset(key)) continue;
+                ValidateRelative(key);
                 if (records.Count >= MaximumEntries) throw new ManagedIntegrationException("INTEGRATION_LIMIT", "Live asset structure exceeds the integration bound.");
                 bool folder = Directory.Exists(path);
                 records.Add(new ManagedIntegrationFile { path = key, kind = folder ? "directory" : "file", hash = folder ? "directory" : null,

@@ -247,6 +247,21 @@ namespace AIUnityMCPServer
             return ProjectFingerprint(destination, cancellation);
         }
 
+        internal static string SnapshotForBuild(string source, string destination, CancellationToken cancellation)
+        {
+            string revision = Snapshot(source, destination, false, cancellation);
+            if (!File.Exists(MCPPackagePaths.LocalReceiptPath(destination))) return revision;
+
+            string template = Path.Combine(MCPPackagePaths.LocalDataRoot(destination), "Runtime");
+            string runtime = Path.Combine(MCPPackagePaths.LocalAssetRoot(destination), "Runtime");
+            cancellation.ThrowIfCancellationRequested();
+            if (!File.Exists(Path.Combine(template, "AIUnityMCPServer.Runtime.asmdef")) || !File.Exists(template + ".meta"))
+                throw new InvalidDataException("LOCAL_RUNTIME_MISSING: repair the Local Editor installation before building a private Player.");
+            Directory.Move(template, runtime);
+            File.Move(template + ".meta", runtime + ".meta");
+            return ProjectFingerprint(destination, cancellation);
+        }
+
         internal static IEnumerable<string> ExcludedPaths(string project, CancellationToken cancellation)
         {
             var result = new List<string>();
