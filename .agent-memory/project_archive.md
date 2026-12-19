@@ -14,6 +14,8 @@
 
 # FEATURE
 
+- [T-000006 Project-safe connection recovery](archive/T-000006.md) — 2.3.0 adds guarded TCP, shared registration and on-demand recovery. Live two-Editor reload, restart, stall, dashboard, 33 Node and 17 EditMode checks passed. Upgrade both TCP endpoints together.
+
 - [T-000005 Managed Player storage location](archive/T-000005.md) — Validated local drive override, retention of old storage, and a real qualified Unity standalone Player running from D.
 
 - [CMM-012 Persistent project write permission](archive/CMM-012.md) — Explicit project-scoped Allow Write survives reload/restart; saved-choice startup preserves it and explicit read-only revokes it. Unity 170/Node 30 tests and three-process restart checks passed; Baowan saved opt-in enabled and guarded refresh returned 2.2.0. Watch: live gate query unavailable; no universal uptime claim.
