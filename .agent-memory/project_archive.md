@@ -14,6 +14,8 @@
 
 # FEATURE
 
+- [T-000007 Local Editor Mode](archive/T-000007.md) — 2.4.0 installs locally without UPM registration, excludes the companion from normal Player assemblies and retains it in private build snapshots. Node 36/36, EditMode 30/30 and Unity 6000.0.75f1 live checks passed.
+
 - [T-000006 Project-safe connection recovery](archive/T-000006.md) — 2.3.0 adds guarded TCP, shared registration and on-demand recovery. Live two-Editor reload, restart, stall, dashboard, 33 Node and 17 EditMode checks passed. Upgrade both TCP endpoints together.
 
 - [T-000005 Managed Player storage location](archive/T-000005.md) — Validated local drive override, retention of old storage, and a real qualified Unity standalone Player running from D.
